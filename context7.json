@@ -1,0 +1,18 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Nexrender CLI",
+  "description": "Command-line client for the Nexrender Cloud API, which renders Adobe After Effects templates. It uploads templates, lists their compositions and layers, submits, waits for and diagnoses render jobs, runs batches, and manages fonts and secrets, with JSON output and stable exit codes for scripts and coding agents.",
+  "excludeFolders": ["internal", "openapi", "scripts"],
+  "excludeFiles": ["AGENTS.md", "api.md"],
+  "rules": [
+    "Run `nexrender auth status --json` first. If no API key is configured, ask the user to run `nexrender auth login` or set `NEXRENDER_API_KEY`.",
+    "Never print or log the API token, and never send it to presigned upload or download URLs such as `outputUrl`.",
+    "Use `--json` or `--jq` for machine-readable output. Rely on exit codes and `error.code`, not on human-readable tables.",
+    "Copy composition and layer names exactly from `nexrender template compositions` and `nexrender template layers`. They are case-sensitive.",
+    "Run `nexrender job submit --file job.json --dry-run` before a render. The API can still reject a payload that passed the local checks.",
+    "After `job submit --wait` or `job wait`, check `.data.status`. The command exits 0 for `finished`, `error` and `manually_cancelled`.",
+    "Do not retry create, cancel, delete or upload commands after an ambiguous network failure. Inspect the current state first.",
+    "Run `nexrender job diagnose <id>` before changing the payload of a failed job or submitting it again.",
+    "Get exact API request shapes with `nexrender schema <operation-id> --json` instead of guessing fields."
+  ]
+}
