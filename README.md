@@ -4,6 +4,8 @@ Render After Effects projects, inspect what happened, and keep work moving from 
 
 Nexrender CLI is made for people who like a good command line and coding agents that need a safe, predictable way to operate Nexrender. Upload a template, start a render, follow it to completion, or figure out why it failed.
 
+The CLI is the command-line client for [Nexrender Cloud](https://www.nexrender.com/docs/cloud/introduction), the hosted REST API (`https://api.nexrender.com`) that renders Adobe After Effects templates (`.aep`, `.zip`, `.mogrt`) into videos, images, and Lottie animations. You need a Nexrender Cloud account and an API key from the [team dashboard](https://app.nexrender.com/settings/api-tokens). The render nodes run After Effects for you, so you do not install After Effects to use the CLI.
+
 A render can be this simple:
 
 ```bash
@@ -77,6 +79,47 @@ nexrender profile use customer-a
 nexrender --profile customer-a job list
 ```
 
+## Your first render
+
+The full path from an After Effects project to a rendered file.
+
+Upload the template. The command creates the template, uploads the file, and waits until processing finishes. `--jq '.data.id'` prints only the new template id. If the upload fails, the command exits with a non-zero status and the variable holds the error JSON instead:
+
+```bash
+TEMPLATE_ID=$(nexrender template upload product-video.aep --name "Product video" --jq '.data.id')
+```
+
+List the compositions and layers. Use the names exactly as printed: layer names are case-sensitive.
+
+```bash
+nexrender template compositions "$TEMPLATE_ID"
+nexrender template layers "$TEMPLATE_ID"
+```
+
+Write a job file that names the template and composition and replaces layer content. Replace `TEMPLATE_ID` with the id printed above. `text` changes a text layer, `image` replaces an image layer with a file from a URL:
+
+```json
+{
+  "template": {
+    "id": "TEMPLATE_ID",
+    "composition": "main"
+  },
+  "assets": [
+    { "type": "text", "layerName": "title", "value": "Hello World!" },
+    { "type": "image", "layerName": "logo", "src": "https://example.com/logo.png" }
+  ]
+}
+```
+
+Check the job locally, then submit it and wait for the result:
+
+```bash
+nexrender job submit --file job.json --dry-run
+nexrender job submit --file job.json --wait --jq '.data | {id, status, outputUrl}'
+```
+
+`--wait` returns when the job reaches `finished`, `error`, or `manually_cancelled`, and exits with `0` in all three cases. Check `status` before you use `outputUrl`, and run `nexrender job diagnose JOB_ID` when it is `error`. The docs list every [asset type](https://www.nexrender.com/docs/cloud/jobs/rendering_basics) and [render setting](https://www.nexrender.com/docs/cloud/jobs/rendering_settings).
+
 ## Put Nexrender to work
 
 See what is rendering:
@@ -96,7 +139,7 @@ nexrender job submit --file job.json --wait
 
 `--dry-run` checks the payload locally. The API runs its own checks when you submit, so it can still refuse a payload that passed.
 
-Export a Lottie animation instead of a video by setting `settings.type` to `"lottie"` and passing Bodymovin's settings in `settings.lottie` (see [Lottie export](https://docs.nexrender.com/cloud/jobs/initiating_renders#lottie-export)). The output is a zip of a `lottie/` folder.
+Export a Lottie animation instead of a video by setting `settings.type` to `"lottie"` and passing Bodymovin's settings in `settings.lottie` (see [Lottie export](https://www.nexrender.com/docs/cloud/jobs/initiating_renders#lottie-export)). The output is a zip of a `lottie/` folder.
 
 Bring in a new After Effects template and learn what is inside it:
 
@@ -179,6 +222,20 @@ nexrender schema createJob --json
 ```
 
 Create, cancel, delete, and upload operations are never retried after an ambiguous network failure. Destructive commands ask before acting unless you pass `--yes`.
+
+With `--json` or `--jq`, a failure prints `{"ok": false, "error": {"code": "...", "message": "..."}}`. The exit status tells scripts what kind of failure it was:
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Success |
+| `2` | Usage error, such as a wrong flag or an invalid `--jq` expression |
+| `3` | Authentication failed or no API key is configured |
+| `4` | Not found |
+| `5` | Conflict, a declined confirmation, or failed template processing |
+| `6` | Network error |
+| `7` | Server error, or an API response the CLI does not map to another code |
+| `8` | Timed out, while waiting or on the API side |
+| `9` | Validation failed, in the local checks or by the API |
 
 ## Help
 
