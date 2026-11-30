@@ -83,7 +83,7 @@ nexrender --profile customer-a job list
 
 The full path from an After Effects project to a rendered file.
 
-Upload the template. The command creates the template, uploads the file, and waits until processing finishes. `--jq '.data.id'` prints only the new template id:
+Upload the template. The command creates the template, uploads the file, and waits until processing finishes. `--jq '.data.id'` prints only the new template id. If the upload fails, the command exits with a non-zero status and the variable holds the error JSON instead:
 
 ```bash
 TEMPLATE_ID=$(nexrender template upload product-video.aep --name "Product video" --jq '.data.id')
@@ -96,7 +96,7 @@ nexrender template compositions "$TEMPLATE_ID"
 nexrender template layers "$TEMPLATE_ID"
 ```
 
-Write a job file that names the template and composition and replaces layer content. `text` changes a text layer, `image` replaces an image layer with a file from a URL:
+Write a job file that names the template and composition and replaces layer content. Replace `TEMPLATE_ID` with the id printed above. `text` changes a text layer, `image` replaces an image layer with a file from a URL:
 
 ```json
 {
@@ -118,7 +118,7 @@ nexrender job submit --file job.json --dry-run
 nexrender job submit --file job.json --wait --jq '.data | {id, status, outputUrl}'
 ```
 
-`--wait` returns when the job reaches `finished`, `error`, or `manually_cancelled`, and exits with `0` in all three cases. Check `status` before you use `outputUrl`, and run `nexrender job diagnose JOB_ID` when it is `error`. The [job payload docs](https://www.nexrender.com/docs/cloud/jobs/rendering_basics) list every asset type and render setting.
+`--wait` returns when the job reaches `finished`, `error`, or `manually_cancelled`, and exits with `0` in all three cases. Check `status` before you use `outputUrl`, and run `nexrender job diagnose JOB_ID` when it is `error`. The docs list every [asset type](https://www.nexrender.com/docs/cloud/jobs/rendering_basics) and [render setting](https://www.nexrender.com/docs/cloud/jobs/rendering_settings).
 
 ## Put Nexrender to work
 
@@ -231,9 +231,9 @@ With `--json` or `--jq`, a failure prints `{"ok": false, "error": {"code": "..."
 | `2` | Usage error, such as a wrong flag or an invalid `--jq` expression |
 | `3` | Authentication failed or no API key is configured |
 | `4` | Not found |
-| `5` | Conflict |
+| `5` | Conflict, a declined confirmation, or failed template processing |
 | `6` | Network error |
-| `7` | Server error |
+| `7` | Server error, or an API response the CLI does not map to another code |
 | `8` | Timed out, while waiting or on the API side |
 | `9` | Validation failed, in the local checks or by the API |
 

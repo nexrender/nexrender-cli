@@ -5,7 +5,7 @@
   "excludeFolders": ["internal", "openapi", "scripts"],
   "excludeFiles": ["AGENTS.md", "api.md"],
   "rules": [
-    "Run `nexrender auth status --json` first. If no API key is configured, ask the user to run `nexrender auth login` or set `NEXRENDER_API_KEY`.",
+    "Run `nexrender auth status --json` first. If `.data.authenticated` is false, ask the user to run `nexrender auth login` or set `NEXRENDER_API_KEY`.",
     "Never print or log the API token, and never send it to presigned upload or download URLs such as `outputUrl`.",
     "Use `--json` or `--jq` for machine-readable output. Rely on exit codes and `error.code`, not on human-readable tables.",
     "Copy composition and layer names exactly from `nexrender template compositions` and `nexrender template layers`. They are case-sensitive.",
