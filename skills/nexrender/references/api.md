@@ -26,7 +26,7 @@ The CLI looks for the token in this order:
 
 1. `NEXRENDER_API_KEY`. When it is set, the CLI uses it for every profile.
 2. The system keyring, service `nexrender-cli`, account = profile name. On macOS that is the login keychain, where go-keyring stores the token base64-encoded after a `go-keyring-base64:` prefix. On Linux it is the Secret Service item with attributes `service=nexrender-cli` and `username=<profile>`. On Windows it is the generic credential `nexrender-cli:<profile>`.
-3. `<UserConfigDir>/nexrender/credentials.json`, a JSON object of profile name to token. That is `~/Library/Application Support/nexrender/credentials.json` on macOS, `~/.config/nexrender/credentials.json` on Linux and `%AppData%\nexrender\credentials.json` on Windows.
+3. `<UserConfigDir>/nexrender/credentials.json`, a JSON object of profile name to the stored value. That is `~/Library/Application Support/nexrender/credentials.json` on macOS, `~/.config/nexrender/credentials.json` on Linux and `%AppData%\nexrender\credentials.json` on Windows.
 
 Never ask the user for the token, and never print it, write it to a file, put it in a URL or pass it as a command-line argument, where other processes can read it. Read it and use it in a single command. On macOS:
 
@@ -38,10 +38,13 @@ if [ -z "$token" ]; then
   token=$(security find-generic-password -s nexrender-cli -a "$profile" -w)
   case $token in go-keyring-base64:*) token=$(printf %s "${token#go-keyring-base64:}" | base64 -d) ;; esac
 fi
+case $token in '{'*) token=$(printf %s "$token" | jq -r '.accessToken') ;; esac
 printf 'Authorization: Bearer %s\n' "$token" | curl -sS -H @- "$base/jobs?limit=5"
 ```
 
 When `credentialSource` is `file`, read the token with `token=$(jq -r --arg p "$profile" '.[$p]' "$HOME/Library/Application Support/nexrender/credentials.json")` instead.
+
+A user who signed in through the browser has no API token: the stored value is a JSON object, and its `accessToken` is the bearer token, which is what the `case` line above takes out. That token lasts about an hour. The `auth status` call at the top renews it when it is close to running out, so read the stored value after that call, not before.
 
 `printf` is a shell builtin, and `curl -H @-` reads the header from stdin, so the token stays out of the process list. Do not run this with `set -x`. Because stdin carries the header, send a request body from a file with `--data-binary @job.json -H 'Content-Type: application/json'`.
 

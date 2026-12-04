@@ -12,10 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nexrender/nexrender-cli/internal/api"
 	"github.com/nexrender/nexrender-cli/internal/auth"
+	"github.com/nexrender/nexrender-cli/internal/clierr"
 	"github.com/nexrender/nexrender-cli/internal/config"
+	"github.com/nexrender/nexrender-cli/internal/oauth/oauthtest"
 )
 
 type memoryCredentials struct {
@@ -26,7 +29,7 @@ func (m *memoryCredentials) Get(string) (auth.Credential, error) {
 	if m.token == "" {
 		return auth.Credential{}, os.ErrNotExist
 	}
-	return auth.Credential{Token: m.token, Source: "test"}, nil
+	return auth.Parse(m.token, "test"), nil
 }
 
 func (m *memoryCredentials) Set(_ string, token string) (string, error) {
@@ -449,7 +452,10 @@ func TestMissingArgumentUsesUsageExitCode(t *testing.T) {
 }
 
 func TestSetupShowsWhereToCreateAPIToken(t *testing.T) {
-	state, out, stderr := testState(t, "https://api.nexrender.com/api/v2", strings.NewReader(""))
+	// A server without sign-in through the browser, as an on-prem install is
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader(""))
 	state.Credential = &memoryCredentials{}
 
 	if code := Execute(context.Background(), state, []string{"setup", "--skip-agents"}); code == 0 {
@@ -554,7 +560,7 @@ func TestSetupAsksForANewTokenWhenTheSavedOneIsRejected(t *testing.T) {
 	if credentials.token != "new-token" {
 		t.Fatalf("stored token = %q", credentials.token)
 	}
-	if !strings.Contains(stderr.String(), "saved API token was rejected") {
+	if !strings.Contains(stderr.String(), "saved credential was rejected") {
 		t.Fatalf("setup did not explain the prompt: %s", stderr.String())
 	}
 }
@@ -582,4 +588,113 @@ type environmentCredentials struct {
 
 func (e *environmentCredentials) Get(string) (auth.Credential, error) {
 	return auth.Credential{Token: e.token, Source: "environment"}, nil
+}
+
+func signedInState(t *testing.T, server *oauthtest.Server) (*State, *memoryCredentials, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+	credentials := &memoryCredentials{}
+	state.Credential = credentials
+	state.OpenBrowser = server.ApproveInBrowser
+	if code := Execute(context.Background(), state, []string{"auth", "login"}); code != 0 {
+		t.Fatalf("login exit = %d: %s %s", code, out.String(), stderr.String())
+	}
+	out.Reset()
+	return state, credentials, out, stderr
+}
+
+func TestLoginSignsInThroughTheBrowserAndCallsTheAPIWithTheAccessToken(t *testing.T) {
+	server := oauthtest.New()
+	defer server.Close()
+	server.PendingPolls = 1 << 30
+	state, credentials, out, stderr := signedInState(t, server)
+
+	if !strings.Contains(stderr.String(), server.URL+"/oauth/authorize") || !strings.Contains(stderr.String(), "ABCD-EFGH") {
+		t.Fatalf("login did not show the link and the code: %s", stderr.String())
+	}
+	access, refresh := server.Latest()
+	stored := auth.Parse(credentials.token, "test")
+	if stored.Session == nil || stored.Token != access || stored.Session.RefreshToken != refresh {
+		t.Fatalf("stored credential = %q", credentials.token)
+	}
+	// The stand-in API takes only the access token it issued
+	if code := Execute(context.Background(), state, []string{"--json", "job", "list"}); code != 0 {
+		t.Fatalf("job list exit = %d: %s", code, out.String())
+	}
+}
+
+func TestAnExpiredSignInIsRenewedBeforeACall(t *testing.T) {
+	server := oauthtest.New()
+	defer server.Close()
+	server.PendingPolls = 1 << 30
+	state, credentials, out, _ := signedInState(t, server)
+
+	session := *auth.Parse(credentials.token, "test").Session
+	session.ExpiresAt = time.Now().Add(-time.Minute)
+	credentials.token = session.Encode()
+
+	if code := Execute(context.Background(), state, []string{"--json", "job", "list"}); code != 0 {
+		t.Fatalf("job list exit = %d: %s", code, out.String())
+	}
+	access, refresh := server.Latest()
+	stored := auth.Parse(credentials.token, "test")
+	if access == session.AccessToken || stored.Token != access || stored.Session.RefreshToken != refresh {
+		t.Fatalf("the renewed tokens were not stored: %q", credentials.token)
+	}
+}
+
+func TestASignInThatIsOverAsksToSignInAgain(t *testing.T) {
+	server := oauthtest.New()
+	defer server.Close()
+	server.PendingPolls = 1 << 30
+	state, credentials, out, _ := signedInState(t, server)
+
+	session := *auth.Parse(credentials.token, "test").Session
+	session.ExpiresAt = time.Now().Add(-time.Minute)
+	credentials.token = session.Encode()
+	server.Dead = true
+
+	if code := Execute(context.Background(), state, []string{"--json", "job", "list"}); code != clierr.ExitAuth {
+		t.Fatalf("exit = %d, want %d: %s", code, clierr.ExitAuth, out.String())
+	}
+	if !strings.Contains(out.String(), `"code": "authentication_required"`) {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestLogoutEndsTheSignInAtTheServer(t *testing.T) {
+	server := oauthtest.New()
+	defer server.Close()
+	server.PendingPolls = 1 << 30
+	state, credentials, out, _ := signedInState(t, server)
+	access, _ := server.Latest()
+
+	if code := Execute(context.Background(), state, []string{"auth", "logout"}); code != 0 {
+		t.Fatalf("logout exit = %d: %s", code, out.String())
+	}
+	if len(server.Revoked) != 1 || server.Revoked[0] != access || credentials.token != "" {
+		t.Fatalf("revoked = %v, stored = %q", server.Revoked, credentials.token)
+	}
+}
+
+func TestLoginWithATokenStillStoresAnAPIToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer api-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `[]`)
+	}))
+	defer server.Close()
+	state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader("api-token\n"))
+	credentials := &memoryCredentials{}
+	state.Credential = credentials
+
+	if code := Execute(context.Background(), state, []string{"auth", "login", "--token-stdin"}); code != 0 {
+		t.Fatalf("exit = %d: %s %s", code, out.String(), stderr.String())
+	}
+	if credentials.token != "api-token" {
+		t.Fatalf("stored = %q", credentials.token)
+	}
 }
