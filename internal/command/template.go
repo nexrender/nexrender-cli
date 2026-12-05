@@ -254,7 +254,7 @@ func newTemplateUploadCommand(state *State) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			uploadInfo, err := templateUploadInfo(created, createdResponse.Body)
+			uploadInfo, err := templateUploadInfo(created)
 			if err != nil {
 				return err
 			}
@@ -281,38 +281,26 @@ func newTemplateUploadCommand(state *State) *cobra.Command {
 	return cmd
 }
 
-func parseTemplateCreationResponse(response *api.CreateOrUpdateTemplateResponse) (api.Template, error) {
-	var envelope struct {
-		Template   *api.Template           `json:"template"`
-		UploadInfo *api.TemplateUploadInfo `json:"uploadInfo"`
-	}
-	if err := json.Unmarshal(response.Body, &envelope); err != nil {
-		return api.Template{}, clierr.Wrap("invalid_api_response", "could not read the template creation response", clierr.ExitServer, err)
-	}
-	if envelope.Template != nil {
-		created := *envelope.Template
-		if envelope.UploadInfo != nil {
-			created.UploadInfo = envelope.UploadInfo
-		}
-		if created.Id != nil {
-			return created, nil
-		}
-	}
-	if response.JSON201 != nil && response.JSON201.Id != nil {
-		return *response.JSON201, nil
-	}
-	return api.Template{}, clierr.New("invalid_api_response", "template creation response did not include an id", clierr.ExitServer)
+// createdTemplate is what template upload --no-wait prints: the template with
+// the upload details the API returned beside it, in the shape earlier releases
+// printed (error is always present, null while there is none).
+type createdTemplate struct {
+	api.Template
+	Error      *string                 `json:"error"`
+	UploadInfo *api.TemplateUploadInfo `json:"uploadInfo,omitempty"`
 }
 
-func templateUploadInfo(template api.Template, body []byte) (api.TemplateUploadInfo, error) {
-	if template.UploadInfo != nil && template.UploadInfo.Url != "" {
-		return *template.UploadInfo, nil
+func parseTemplateCreationResponse(response *api.CreateOrUpdateTemplateResponse) (createdTemplate, error) {
+	if response.JSON201 == nil || response.JSON201.Template.Id == nil {
+		return createdTemplate{}, clierr.New("invalid_api_response", "template creation response did not include an id", clierr.ExitServer)
 	}
-	var legacy struct {
-		UploadURL string `json:"uploadUrl"`
-	}
-	if json.Unmarshal(body, &legacy) == nil && legacy.UploadURL != "" {
-		return api.TemplateUploadInfo{Method: api.TemplateUploadInfoMethod(http.MethodPut), Url: legacy.UploadURL}, nil
+	created := response.JSON201.Template
+	return createdTemplate{Template: created, Error: created.Error, UploadInfo: response.JSON201.UploadInfo}, nil
+}
+
+func templateUploadInfo(created createdTemplate) (api.TemplateUploadInfo, error) {
+	if created.UploadInfo != nil && created.UploadInfo.Url != "" {
+		return *created.UploadInfo, nil
 	}
 	return api.TemplateUploadInfo{}, clierr.New("upload_url_missing", "template creation did not return an upload URL", clierr.ExitServer)
 }
@@ -417,7 +405,7 @@ func newTemplateRenameCommand(state *State) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			body, _ := json.Marshal(api.TemplateUpdate{DisplayName: &args[1]})
+			body, _ := json.Marshal(api.TemplateUpdate{DisplayName: args[1]})
 			response, err := apiClient.V2.UpdateTemplateWithBodyWithResponse(cmd.Context(), args[0], "application/json", bytes.NewReader(body))
 			if err != nil {
 				return client.NetworkError(err)
@@ -425,7 +413,7 @@ func newTemplateRenameCommand(state *State) *cobra.Command {
 			if response.StatusCode() != http.StatusOK || response.JSON200 == nil {
 				return client.HTTPError(response.StatusCode(), response.Body, responseHeaders(response.HTTPResponse))
 			}
-			return state.Printer(state.Out).Success(*response.JSON200, "Renamed template "+args[0], nil)
+			return state.Printer(state.Out).Success(response.JSON200.Template, "Renamed template "+args[0], nil)
 		},
 	}
 }

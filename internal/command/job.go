@@ -90,7 +90,7 @@ func newJobJoinCommand(state *State) *cobra.Command {
 			if response.StatusCode() != http.StatusCreated || response.JSON201 == nil {
 				return client.HTTPError(response.StatusCode(), response.Body, responseHeaders(response.HTTPResponse))
 			}
-			return state.Printer(state.Out).Success(*response.JSON201, "Submitted join job "+response.JSON201.Id, nil)
+			return state.Printer(state.Out).Success(printedCreation(*response.JSON201), "Submitted join job "+response.JSON201.Id, nil)
 		},
 	}
 	cmd.Flags().StringVarP(&file, "file", "f", "-", "join JSON file, or - for stdin")
@@ -100,14 +100,22 @@ func newJobJoinCommand(state *State) *cobra.Command {
 
 func newJobListCommand(state *State) *cobra.Command {
 	var (
-		limit, from             int
-		states, exclude, sortBy string
-		tags, fromDate, toDate  string
-		full                    bool
+		limit, from      int
+		states, exclude  string
+		fromDate, toDate string
+		full             bool
 	)
 	cmd := &cobra.Command{
 		Use: "list", Short: "List render jobs", Args: cobra.NoArgs,
+		Long: "List render jobs, newest first.\n\n" +
+			"--states and --exclude-states take stored job states:\n  " + jobListStates + ".\n" +
+			"A job waiting for its child jobs is stored as new; a cancelled job is stored as error.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			for _, ignored := range []string{"sort", "tags"} {
+				if cmd.Flags().Changed(ignored) {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Note: --%s has no effect and is ignored; jobs are listed newest first.\n", ignored)
+				}
+			}
 			apiClient, _, err := state.API()
 			if err != nil {
 				return err
@@ -123,13 +131,6 @@ func newJobListCommand(state *State) *cobra.Command {
 			}
 			if exclude != "" {
 				params.ExcludeStates = &exclude
-			}
-			if tags != "" {
-				params.Tags = &tags
-			}
-			if sortBy != "" {
-				value := api.ListJobsParamsSort(sortBy)
-				params.Sort = &value
 			}
 			if fromDate != "" {
 				value, err := time.Parse(time.RFC3339, fromDate)
@@ -150,7 +151,11 @@ func newJobListCommand(state *State) *cobra.Command {
 				return client.NetworkError(err)
 			}
 			if response.StatusCode() != http.StatusOK || response.JSON200 == nil {
-				return client.HTTPError(response.StatusCode(), response.Body, responseHeaders(response.HTTPResponse))
+				failure := clierr.As(client.HTTPError(response.StatusCode(), response.Body, responseHeaders(response.HTTPResponse)))
+				if response.StatusCode() == http.StatusBadRequest && refusedStateFilter(response.Body) {
+					failure.Hint = "Unknown job state. Valid states: " + jobListStates + "."
+				}
+				return failure
 			}
 			jobs := *response.JSON200
 			return state.Printer(state.Out).Success(jobs, fmt.Sprintf("%d jobs", len(jobs)), func(w io.Writer) error {
@@ -165,14 +170,43 @@ func newJobListCommand(state *State) *cobra.Command {
 	}
 	cmd.Flags().IntVar(&limit, "limit", 50, "maximum jobs to return")
 	cmd.Flags().IntVar(&from, "from", 0, "pagination offset")
-	cmd.Flags().StringVar(&states, "states", "", "comma-separated states to include")
-	cmd.Flags().StringVar(&exclude, "exclude-states", "", "comma-separated states to exclude")
-	cmd.Flags().StringVar(&sortBy, "sort", "newest_first", "sort order")
-	cmd.Flags().StringVar(&tags, "tags", "", "comma-separated tags")
-	cmd.Flags().StringVar(&fromDate, "from-date", "", "include jobs created after an RFC3339 time")
-	cmd.Flags().StringVar(&toDate, "to-date", "", "include jobs created before an RFC3339 time")
+	cmd.Flags().StringVar(&states, "states", "", "comma-separated stored job states to include")
+	cmd.Flags().StringVar(&exclude, "exclude-states", "", "comma-separated stored job states to exclude")
+	// --sort and --tags were never honoured by the API (it lists newest first and
+	// has no tag filter). They stay accepted, hidden, so existing scripts keep
+	// working. Not MarkDeprecated: cobra prints that note to stdout, which would
+	// break --json output.
+	cmd.Flags().String("sort", "", "")
+	cmd.Flags().String("tags", "", "")
+	_ = cmd.Flags().MarkHidden("sort")
+	_ = cmd.Flags().MarkHidden("tags")
+	cmd.Flags().StringVar(&fromDate, "from-date", "", "include jobs created at or after an RFC3339 time; applies only with --to-date")
+	cmd.Flags().StringVar(&toDate, "to-date", "", "include jobs created at or before an RFC3339 time; applies only with --from-date")
 	cmd.Flags().BoolVar(&full, "full", false, "request full job records")
 	return cmd
+}
+
+// jobListStates are the stored job states the API accepts in states and exclude_states.
+const jobListStates = "new, queued, picked, started, render:setup, render:predownload, render:download, " +
+	"render:postdownload, render:prerender, render:script, render:dorender, render:postrender, render:cleanup, finished, error"
+
+// refusedStateFilter reports whether a 400 from GET /jobs names the states or
+// exclude_states query parameter.
+func refusedStateFilter(body []byte) bool {
+	var payload struct {
+		Details []struct {
+			Field string `json:"field"`
+		} `json:"details"`
+	}
+	if json.Unmarshal(body, &payload) != nil {
+		return false
+	}
+	for _, detail := range payload.Details {
+		if detail.Field == "states" || detail.Field == "exclude_states" {
+			return true
+		}
+	}
+	return false
 }
 
 func newJobShowCommand(state *State) *cobra.Command {
@@ -257,7 +291,7 @@ func newJobSubmitCommand(state *State) *cobra.Command {
 			}
 			created := *response.JSON201
 			if !wait {
-				return state.Printer(state.Out).Success(created, "Submitted job "+created.Id, func(w io.Writer) error {
+				return state.Printer(state.Out).Success(printedCreation(created), "Submitted job "+created.Id, func(w io.Writer) error {
 					fmt.Fprintf(w, "Submitted job %s\nStatus: %s\n", created.Id, created.Status)
 					if created.MissingFonts != nil && len(*created.MissingFonts) > 0 {
 						fmt.Fprintf(w, "Warning: %d missing font entries\n", len(*created.MissingFonts))
@@ -413,4 +447,37 @@ func readInputFile(stdin io.Reader, path string) ([]byte, error) {
 		return nil, clierr.Validation("job payload is not valid JSON: "+err.Error(), "Run nexrender schema createJob --json for the expected shape.")
 	}
 	return data, nil
+}
+
+// createdJob is what job submit and job join print: the creation response in
+// the shape earlier releases printed, where every child carries a status
+// (empty when the API sends none).
+type createdJob struct {
+	api.JobCreationResponse
+	Children *[]createdChild `json:"children,omitempty"`
+}
+
+type createdChild struct {
+	api.JobCreationChild
+	Status   string          `json:"status"`
+	Children *[]createdChild `json:"children,omitempty"`
+}
+
+func printedCreation(created api.JobCreationResponse) createdJob {
+	return createdJob{JobCreationResponse: created, Children: printedChildren(created.Children)}
+}
+
+func printedChildren(children *[]api.JobCreationChild) *[]createdChild {
+	if children == nil {
+		return nil
+	}
+	printed := make([]createdChild, 0, len(*children))
+	for _, child := range *children {
+		status := ""
+		if child.Status != nil {
+			status = string(*child.Status)
+		}
+		printed = append(printed, createdChild{JobCreationChild: child, Status: status, Children: printedChildren(child.Children)})
+	}
+	return &printed
 }

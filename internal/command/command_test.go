@@ -83,6 +83,86 @@ func TestJobListUsesV2AndBearerAuth(t *testing.T) {
 	}
 }
 
+func TestJobListStillAcceptsSortAndTagsButSendsNeither(t *testing.T) {
+	var query string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `[{"id":"job-1","status":"queued"}]`)
+	}))
+	defer server.Close()
+	state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+	code := Execute(context.Background(), state, []string{"--json", "job", "list", "--sort", "newest_first", "--tags", "a,b"})
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s, stderr = %s", code, out.String(), stderr.String())
+	}
+	if strings.Contains(query, "sort") || strings.Contains(query, "tags") {
+		t.Fatalf("query = %q", query)
+	}
+	var envelope struct {
+		OK   bool
+		Data []map[string]any
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || !envelope.OK || len(envelope.Data) != 1 {
+		t.Fatalf("stdout is not the job list: %v %s", err, out.String())
+	}
+	if stderr.Len() == 0 {
+		t.Fatal("no note on stderr that the flags have no effect")
+	}
+}
+
+func TestJobListUnknownStateIsAValidationFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":"Validation failed","details":[{"field":"states","message":"Invalid state provided"}]}`)
+	}))
+	defer server.Close()
+	state, out, _ := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+	code := Execute(context.Background(), state, []string{"--json", "job", "list", "--states", "processing"})
+	if code != clierr.ExitValidation {
+		t.Fatalf("exit = %d, output = %s", code, out.String())
+	}
+	var envelope struct {
+		Error clierr.Error
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Error.Code != "api_validation_failed" || envelope.Error.Hint == "" {
+		t.Fatalf("error = %+v", envelope.Error)
+	}
+}
+
+func TestTemplateRenamePrintsTheRenamedTemplate(t *testing.T) {
+	var sent map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/api/v2/templates/tpl-1" {
+			t.Fatalf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		json.NewDecoder(r.Body).Decode(&sent)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"template":{"id":"tpl-1","displayName":"New","status":"uploaded","layers":[{"layerName":"Title","composition":"Main"}]}}`)
+	}))
+	defer server.Close()
+	state, out, _ := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+	if code := Execute(context.Background(), state, []string{"--json", "template", "rename", "tpl-1", "New"}); code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, out.String())
+	}
+	if sent["displayName"] != "New" {
+		t.Fatalf("sent = %v", sent)
+	}
+	var envelope struct {
+		Data map[string]any
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Data["id"] != "tpl-1" || envelope.Data["displayName"] != "New" {
+		t.Fatalf("data = %v", envelope.Data)
+	}
+}
+
 func TestBatchSubmitKeepsBatchIDAndAcceptsReplay(t *testing.T) {
 	var sent map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -222,6 +302,17 @@ func TestTemplateUploadTakesLottieFiles(t *testing.T) {
 		code := Execute(context.Background(), state, []string{"--json", "template", "upload", path, "--no-wait"})
 		if (code == 0) != (file != "example.pdf") {
 			t.Fatalf("%s: exit = %d, output = %s", file, code, out.String())
+		}
+		if code == 0 {
+			var envelope struct {
+				Data struct {
+					ID         string               `json:"id"`
+					UploadInfo struct{ URL string } `json:"uploadInfo"`
+				}
+			}
+			if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || envelope.Data.ID != "tpl-1" || envelope.Data.UploadInfo.URL != uploadServer.URL {
+				t.Fatalf("%s: output = %s", file, out.String())
+			}
 		}
 	}
 	if strings.Join(types, ",") != "json,lottie" {
@@ -696,5 +787,43 @@ func TestLoginWithATokenStillStoresAnAPIToken(t *testing.T) {
 	}
 	if credentials.token != "api-token" {
 		t.Fatalf("stored = %q", credentials.token)
+	}
+}
+
+func TestJobJoinPrintsAStatusForEveryChild(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"id":"job-1","status":"pending","outputUrl":"https://example.test/out.mp4","children":[{"id":"child-1","children":[{"id":"child-2","status":"queued"}]}]}`)
+	}))
+	defer server.Close()
+	state, out, _ := testState(t, server.URL+"/api/v2", strings.NewReader(`{"assets":[{"type":"video","src":"https://example.test/a.mp4"}]}`))
+	if code := Execute(context.Background(), state, []string{"--json", "job", "join", "--file", "-"}); code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, out.String())
+	}
+	var envelope struct {
+		Data struct {
+			ID       string `json:"id"`
+			Children []struct {
+				ID       string  `json:"id"`
+				Status   *string `json:"status"`
+				Children []struct {
+					Status *string `json:"status"`
+				} `json:"children"`
+			} `json:"children"`
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	children := envelope.Data.Children
+	if envelope.Data.ID != "job-1" || len(children) != 1 || children[0].ID != "child-1" {
+		t.Fatalf("output = %s", out.String())
+	}
+	if children[0].Status == nil || *children[0].Status != "" {
+		t.Fatalf("a child without a status lost its status key: %s", out.String())
+	}
+	if len(children[0].Children) != 1 || children[0].Children[0].Status == nil || *children[0].Children[0].Status != "queued" {
+		t.Fatalf("nested child = %s", out.String())
 	}
 }
