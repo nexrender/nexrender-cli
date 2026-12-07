@@ -8,6 +8,7 @@ import (
 
 	"github.com/nexrender/nexrender-cli/internal/buildinfo"
 	"github.com/nexrender/nexrender-cli/internal/clierr"
+	"github.com/nexrender/nexrender-cli/internal/oauth"
 	"github.com/nexrender/nexrender-cli/skills"
 	"github.com/spf13/cobra"
 )
@@ -40,24 +41,37 @@ func newSetupCommand(state *State) *cobra.Command {
 					switch {
 					case err == nil:
 					case isAuthFailure(err) && resolved.CredentialSource != "environment":
-						fmt.Fprintln(state.Err, "The saved API token was rejected. Enter a new one.")
+						fmt.Fprintln(state.Err, "The saved credential was rejected.")
 						token = ""
 					default:
 						return err
 					}
 				}
 				if token == "" {
+					stored := ""
 					if !tokenStdin {
-						fmt.Fprintf(state.Err, "Create an API token at %s\n\n", apiTokenSettingsURL)
+						// Sign in through the browser where the server offers it; an API token is the fallback.
+						session, err := signIn(cmd.Context(), state, resolved.Server, false)
+						switch {
+						case err == nil:
+							stored = session.Encode()
+						case errors.Is(err, oauth.ErrNotOffered):
+							fmt.Fprintf(state.Err, "Create an API token at %s\n\n", apiTokenSettingsURL)
+						default:
+							return err
+						}
 					}
-					token, err = state.ReadSecret(tokenStdin)
-					if err != nil {
-						return err
+					if stored == "" {
+						token, err = state.ReadSecret(tokenStdin)
+						if err != nil {
+							return err
+						}
+						if err := verifyToken(cmd.Context(), resolved.Server, token, state.Timeout); err != nil {
+							return err
+						}
+						stored = token
 					}
-					if err := verifyToken(cmd.Context(), resolved.Server, token, state.Timeout); err != nil {
-						return err
-					}
-					source, err := state.Credential.Set(resolved.Profile, token)
+					source, err := state.Credential.Set(resolved.Profile, stored)
 					if err != nil {
 						return err
 					}

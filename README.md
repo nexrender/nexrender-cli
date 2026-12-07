@@ -62,9 +62,11 @@ Run:
 nexrender setup
 ```
 
-Setup asks for your Nexrender API key if none is saved yet, checks it, and saves it in your system keyring when possible. If the saved key no longer works, setup asks for a new one. It then installs the agent skill for the coding agents it finds. Run it again to install the skill for a new agent. To switch to a different API key, run `nexrender auth login`.
+Setup signs you in if you are not signed in yet: it opens the Nexrender dashboard in your browser, where you log in and pick the team the CLI works in. On a machine without a browser, enter the code it prints at the address it prints, from any other device. The sign-in is saved in your system keyring when possible and renews itself; it also shows under OAuth Apps in the team's settings, where it can be disconnected. Setup then installs the agent skill for the coding agents it finds. Run it again to install the skill for a new agent.
 
-For CI and sandboxed agents that cannot access your system keyring, expose the API token as `NEXRENDER_API_KEY`:
+To sign in again or as a member of another team, run `nexrender auth login` (`--device` prints the code only). `nexrender auth logout` signs out.
+
+An API token works too: `nexrender auth login --token` asks for one, and `--token-stdin` reads it from stdin. For CI and sandboxed agents that cannot access your system keyring, expose the API token as `NEXRENDER_API_KEY`:
 
 ```bash
 export NEXRENDER_API_KEY="..."

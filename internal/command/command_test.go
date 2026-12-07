@@ -12,10 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nexrender/nexrender-cli/internal/api"
 	"github.com/nexrender/nexrender-cli/internal/auth"
+	"github.com/nexrender/nexrender-cli/internal/clierr"
 	"github.com/nexrender/nexrender-cli/internal/config"
+	"github.com/nexrender/nexrender-cli/internal/oauth/oauthtest"
 )
 
 type memoryCredentials struct {
@@ -26,7 +29,7 @@ func (m *memoryCredentials) Get(string) (auth.Credential, error) {
 	if m.token == "" {
 		return auth.Credential{}, os.ErrNotExist
 	}
-	return auth.Credential{Token: m.token, Source: "test"}, nil
+	return auth.Parse(m.token, "test"), nil
 }
 
 func (m *memoryCredentials) Set(_ string, token string) (string, error) {
@@ -77,6 +80,86 @@ func TestJobListUsesV2AndBearerAuth(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"job-1"`) {
 		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestJobListStillAcceptsSortAndTagsButSendsNeither(t *testing.T) {
+	var query string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `[{"id":"job-1","status":"queued"}]`)
+	}))
+	defer server.Close()
+	state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+	code := Execute(context.Background(), state, []string{"--json", "job", "list", "--sort", "newest_first", "--tags", "a,b"})
+	if code != 0 {
+		t.Fatalf("exit = %d, output = %s, stderr = %s", code, out.String(), stderr.String())
+	}
+	if strings.Contains(query, "sort") || strings.Contains(query, "tags") {
+		t.Fatalf("query = %q", query)
+	}
+	var envelope struct {
+		OK   bool
+		Data []map[string]any
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || !envelope.OK || len(envelope.Data) != 1 {
+		t.Fatalf("stdout is not the job list: %v %s", err, out.String())
+	}
+	if stderr.Len() == 0 {
+		t.Fatal("no note on stderr that the flags have no effect")
+	}
+}
+
+func TestJobListUnknownStateIsAValidationFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"error":"Validation failed","details":[{"field":"states","message":"Invalid state provided"}]}`)
+	}))
+	defer server.Close()
+	state, out, _ := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+	code := Execute(context.Background(), state, []string{"--json", "job", "list", "--states", "processing"})
+	if code != clierr.ExitValidation {
+		t.Fatalf("exit = %d, output = %s", code, out.String())
+	}
+	var envelope struct {
+		Error clierr.Error
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Error.Code != "api_validation_failed" || envelope.Error.Hint == "" {
+		t.Fatalf("error = %+v", envelope.Error)
+	}
+}
+
+func TestTemplateRenamePrintsTheRenamedTemplate(t *testing.T) {
+	var sent map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPatch || r.URL.Path != "/api/v2/templates/tpl-1" {
+			t.Fatalf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		json.NewDecoder(r.Body).Decode(&sent)
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"template":{"id":"tpl-1","displayName":"New","status":"uploaded","layers":[{"layerName":"Title","composition":"Main"}]}}`)
+	}))
+	defer server.Close()
+	state, out, _ := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+	if code := Execute(context.Background(), state, []string{"--json", "template", "rename", "tpl-1", "New"}); code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, out.String())
+	}
+	if sent["displayName"] != "New" {
+		t.Fatalf("sent = %v", sent)
+	}
+	var envelope struct {
+		Data map[string]any
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.Data["id"] != "tpl-1" || envelope.Data["displayName"] != "New" {
+		t.Fatalf("data = %v", envelope.Data)
 	}
 }
 
@@ -219,6 +302,17 @@ func TestTemplateUploadTakesLottieFiles(t *testing.T) {
 		code := Execute(context.Background(), state, []string{"--json", "template", "upload", path, "--no-wait"})
 		if (code == 0) != (file != "example.pdf") {
 			t.Fatalf("%s: exit = %d, output = %s", file, code, out.String())
+		}
+		if code == 0 {
+			var envelope struct {
+				Data struct {
+					ID         string               `json:"id"`
+					UploadInfo struct{ URL string } `json:"uploadInfo"`
+				}
+			}
+			if err := json.Unmarshal(out.Bytes(), &envelope); err != nil || envelope.Data.ID != "tpl-1" || envelope.Data.UploadInfo.URL != uploadServer.URL {
+				t.Fatalf("%s: output = %s", file, out.String())
+			}
 		}
 	}
 	if strings.Join(types, ",") != "json,lottie" {
@@ -449,7 +543,10 @@ func TestMissingArgumentUsesUsageExitCode(t *testing.T) {
 }
 
 func TestSetupShowsWhereToCreateAPIToken(t *testing.T) {
-	state, out, stderr := testState(t, "https://api.nexrender.com/api/v2", strings.NewReader(""))
+	// A server without sign-in through the browser, as an on-prem install is
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader(""))
 	state.Credential = &memoryCredentials{}
 
 	if code := Execute(context.Background(), state, []string{"setup", "--skip-agents"}); code == 0 {
@@ -554,7 +651,7 @@ func TestSetupAsksForANewTokenWhenTheSavedOneIsRejected(t *testing.T) {
 	if credentials.token != "new-token" {
 		t.Fatalf("stored token = %q", credentials.token)
 	}
-	if !strings.Contains(stderr.String(), "saved API token was rejected") {
+	if !strings.Contains(stderr.String(), "saved credential was rejected") {
 		t.Fatalf("setup did not explain the prompt: %s", stderr.String())
 	}
 }
@@ -582,4 +679,151 @@ type environmentCredentials struct {
 
 func (e *environmentCredentials) Get(string) (auth.Credential, error) {
 	return auth.Credential{Token: e.token, Source: "environment"}, nil
+}
+
+func signedInState(t *testing.T, server *oauthtest.Server) (*State, *memoryCredentials, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+	credentials := &memoryCredentials{}
+	state.Credential = credentials
+	state.OpenBrowser = server.ApproveInBrowser
+	if code := Execute(context.Background(), state, []string{"auth", "login"}); code != 0 {
+		t.Fatalf("login exit = %d: %s %s", code, out.String(), stderr.String())
+	}
+	out.Reset()
+	return state, credentials, out, stderr
+}
+
+func TestLoginSignsInThroughTheBrowserAndCallsTheAPIWithTheAccessToken(t *testing.T) {
+	server := oauthtest.New()
+	defer server.Close()
+	server.PendingPolls = 1 << 30
+	state, credentials, out, stderr := signedInState(t, server)
+
+	if !strings.Contains(stderr.String(), server.URL+"/oauth/authorize") || !strings.Contains(stderr.String(), "ABCD-EFGH") {
+		t.Fatalf("login did not show the link and the code: %s", stderr.String())
+	}
+	access, refresh := server.Latest()
+	stored := auth.Parse(credentials.token, "test")
+	if stored.Session == nil || stored.Token != access || stored.Session.RefreshToken != refresh {
+		t.Fatalf("stored credential = %q", credentials.token)
+	}
+	// The stand-in API takes only the access token it issued
+	if code := Execute(context.Background(), state, []string{"--json", "job", "list"}); code != 0 {
+		t.Fatalf("job list exit = %d: %s", code, out.String())
+	}
+}
+
+func TestAnExpiredSignInIsRenewedBeforeACall(t *testing.T) {
+	server := oauthtest.New()
+	defer server.Close()
+	server.PendingPolls = 1 << 30
+	state, credentials, out, _ := signedInState(t, server)
+
+	session := *auth.Parse(credentials.token, "test").Session
+	session.ExpiresAt = time.Now().Add(-time.Minute)
+	credentials.token = session.Encode()
+
+	if code := Execute(context.Background(), state, []string{"--json", "job", "list"}); code != 0 {
+		t.Fatalf("job list exit = %d: %s", code, out.String())
+	}
+	access, refresh := server.Latest()
+	stored := auth.Parse(credentials.token, "test")
+	if access == session.AccessToken || stored.Token != access || stored.Session.RefreshToken != refresh {
+		t.Fatalf("the renewed tokens were not stored: %q", credentials.token)
+	}
+}
+
+func TestASignInThatIsOverAsksToSignInAgain(t *testing.T) {
+	server := oauthtest.New()
+	defer server.Close()
+	server.PendingPolls = 1 << 30
+	state, credentials, out, _ := signedInState(t, server)
+
+	session := *auth.Parse(credentials.token, "test").Session
+	session.ExpiresAt = time.Now().Add(-time.Minute)
+	credentials.token = session.Encode()
+	server.Dead = true
+
+	if code := Execute(context.Background(), state, []string{"--json", "job", "list"}); code != clierr.ExitAuth {
+		t.Fatalf("exit = %d, want %d: %s", code, clierr.ExitAuth, out.String())
+	}
+	if !strings.Contains(out.String(), `"code": "authentication_required"`) {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+}
+
+func TestLogoutEndsTheSignInAtTheServer(t *testing.T) {
+	server := oauthtest.New()
+	defer server.Close()
+	server.PendingPolls = 1 << 30
+	state, credentials, out, _ := signedInState(t, server)
+	access, _ := server.Latest()
+
+	if code := Execute(context.Background(), state, []string{"auth", "logout"}); code != 0 {
+		t.Fatalf("logout exit = %d: %s", code, out.String())
+	}
+	if len(server.Revoked) != 1 || server.Revoked[0] != access || credentials.token != "" {
+		t.Fatalf("revoked = %v, stored = %q", server.Revoked, credentials.token)
+	}
+}
+
+func TestLoginWithATokenStillStoresAnAPIToken(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer api-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `[]`)
+	}))
+	defer server.Close()
+	state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader("api-token\n"))
+	credentials := &memoryCredentials{}
+	state.Credential = credentials
+
+	if code := Execute(context.Background(), state, []string{"auth", "login", "--token-stdin"}); code != 0 {
+		t.Fatalf("exit = %d: %s %s", code, out.String(), stderr.String())
+	}
+	if credentials.token != "api-token" {
+		t.Fatalf("stored = %q", credentials.token)
+	}
+}
+
+func TestJobJoinPrintsAStatusForEveryChild(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"id":"job-1","status":"pending","outputUrl":"https://example.test/out.mp4","children":[{"id":"child-1","children":[{"id":"child-2","status":"queued"}]}]}`)
+	}))
+	defer server.Close()
+	state, out, _ := testState(t, server.URL+"/api/v2", strings.NewReader(`{"assets":[{"type":"video","src":"https://example.test/a.mp4"}]}`))
+	if code := Execute(context.Background(), state, []string{"--json", "job", "join", "--file", "-"}); code != 0 {
+		t.Fatalf("exit = %d, output = %s", code, out.String())
+	}
+	var envelope struct {
+		Data struct {
+			ID       string `json:"id"`
+			Children []struct {
+				ID       string  `json:"id"`
+				Status   *string `json:"status"`
+				Children []struct {
+					Status *string `json:"status"`
+				} `json:"children"`
+			} `json:"children"`
+		}
+	}
+	if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	children := envelope.Data.Children
+	if envelope.Data.ID != "job-1" || len(children) != 1 || children[0].ID != "child-1" {
+		t.Fatalf("output = %s", out.String())
+	}
+	if children[0].Status == nil || *children[0].Status != "" {
+		t.Fatalf("a child without a status lost its status key: %s", out.String())
+	}
+	if len(children[0].Children) != 1 || children[0].Children[0].Status == nil || *children[0].Children[0].Status != "queued" {
+		t.Fatalf("nested child = %s", out.String())
+	}
 }

@@ -51,6 +51,11 @@ const (
 	BatchStatusResponseStatusProcessing BatchStatusResponseStatus = "processing"
 )
 
+// Defines values for FontUploadLinkUploadInfoMethod.
+const (
+	FontUploadLinkUploadInfoMethodPUT FontUploadLinkUploadInfoMethod = "PUT"
+)
+
 // Defines values for JobAssetNestedSettingsEngine.
 const (
 	JobAssetNestedSettingsEngineAe2025 JobAssetNestedSettingsEngine = "ae2025"
@@ -169,8 +174,8 @@ const (
 
 // Defines values for TemplateUploadInfoMethod.
 const (
-	TemplateUploadInfoMethodPOST TemplateUploadInfoMethod = "POST"
-	TemplateUploadInfoMethodPUT  TemplateUploadInfoMethod = "PUT"
+	POST TemplateUploadInfoMethod = "POST"
+	PUT  TemplateUploadInfoMethod = "PUT"
 )
 
 // Defines values for TemplateV3Engine.
@@ -201,14 +206,6 @@ const (
 const (
 	False ListJobsParamsMinimal = "false"
 	True  ListJobsParamsMinimal = "true"
-)
-
-// Defines values for ListJobsParamsSort.
-const (
-	NewestFirst ListJobsParamsSort = "newest_first"
-	OldestFirst ListJobsParamsSort = "oldest_first"
-	Priority    ListJobsParamsSort = "priority"
-	Random      ListJobsParamsSort = "random"
 )
 
 // BatchCancellationJobResult Cancellation result for a top-level job belonging to the batch.
@@ -259,7 +256,7 @@ type BatchCancellationResponseStatus string
 
 // BatchCreation Configuration for creating a batch of render jobs in a single request (1 to 1000 jobs)
 type BatchCreation struct {
-	// BatchId Optional client-chosen ULID that makes the request safe to retry. Sending a batch again with the same batchId creates only the jobs that are not in it yet: the response is 200 with status 'replayed' when nothing was missing, or 'partial' when the missing jobs were created. Retries are recognised for 30 days, while the batch's jobs are kept. Requests with the same batchId must not run at the same time: two that overlap on the server can both create jobs. A timeout on your side does not mean the server stopped processing, so after a timeout wait until GET /batches/{id} stops changing before retrying. Without it the API generates one, and a retry creates a new batch.
+	// BatchId Optional client-chosen ULID that makes the request safe to retry. Sending a batch again with the same batchId creates only the jobs that are not in it yet: the response is 200 with status 'replayed' when nothing was missing, or 'partial' when the missing jobs were created. Retries are recognised for 30 days, while the batch's jobs are kept. Requests with the same batchId must not run at the same time: two that overlap on the server can both create jobs. A timeout on your side does not mean the server stopped processing, so after a timeout wait until GET /batches/{id} stops changing before retrying. Without it the API generates one, and a retry creates a new batch. A retry returns the batch's existing jobs, so it needs the token's `read` ability as well as `create`: without `read` it returns 403 and creates nothing.
 	BatchId *string `json:"batchId,omitempty"`
 
 	// Jobs Array of job configurations to create as a batch. Each item follows the same schema as a single job creation request, plus an optional `batchItemId` string (at most 255 characters) that identifies the job within the batch when it is retried. Items without one are matched by their position.
@@ -291,13 +288,8 @@ type BatchCreationResponse struct {
 
 	// Jobs Array of successfully created job details
 	Jobs []struct {
-		// Children Child job details (only present for jobs with nested job assets)
-		Children *[]struct {
-			Id           *string   `json:"id,omitempty"`
-			MissingFonts *[]string `json:"missingFonts,omitempty"`
-			OutputUrl    *string   `json:"outputUrl,omitempty"`
-			Status       *string   `json:"status,omitempty"`
-		} `json:"children,omitempty"`
+		// Children Child job details (only present for jobs with nested job assets or nx:genai functions)
+		Children *[]JobCreationChild `json:"children,omitempty"`
 
 		// Id Unique job identifier
 		Id *string `json:"id,omitempty"`
@@ -311,7 +303,7 @@ type BatchCreationResponse struct {
 		// OutputUrl URL where the rendered output will be available
 		OutputUrl *string `json:"outputUrl,omitempty"`
 
-		// Status Initial job status ('queued' or 'pending' for parent jobs)
+		// Status Initial job status ('queued', or 'pending' for jobs waiting on child jobs); the current status for jobs that already existed in the batch
 		Status *string `json:"status,omitempty"`
 	} `json:"jobs"`
 
@@ -386,6 +378,9 @@ type BatchStatusResponseStatus string
 type ErrorResponse struct {
 	// Error Human-readable error message explaining what went wrong
 	Error string `json:"error"`
+
+	// ErrorCode Machine-readable error code, present on some errors
+	ErrorCode *string `json:"errorCode,omitempty"`
 }
 
 // Font Font file metadata for team-shared typography resources used in After Effects rendering
@@ -401,7 +396,41 @@ type Font struct {
 
 	// Id Unique font identifier
 	Id *string `json:"id,omitempty"`
+
+	// StyleName Font style name (e.g., "Bold") extracted from font metadata; Regular when the font names none
+	StyleName *string `json:"styleName,omitempty"`
 }
+
+// FontUploadLink A signed link to upload one font file to, and the id that completes the upload
+type FontUploadLink struct {
+	// ExpiresAt When the link expires
+	ExpiresAt time.Time `json:"expiresAt"`
+
+	// FileName The file name the font will keep
+	FileName string `json:"fileName"`
+
+	// MaxSizeBytes The largest font file accepted, in bytes
+	MaxSizeBytes int `json:"maxSizeBytes"`
+
+	// UploadId Pass it to `POST /fonts/uploads/{uploadId}/complete` once the file is uploaded
+	UploadId string `json:"uploadId"`
+
+	// UploadInfo The exact request that uploads the file: the file's bytes as the body, with these headers and no API token
+	UploadInfo struct {
+		// ExpiresIn Seconds until the link expires
+		ExpiresIn int `json:"expiresIn"`
+
+		// Headers Headers the upload request must send
+		Headers map[string]string              `json:"headers"`
+		Method  FontUploadLinkUploadInfoMethod `json:"method"`
+
+		// Url Signed upload URL
+		Url string `json:"url"`
+	} `json:"uploadInfo"`
+}
+
+// FontUploadLinkUploadInfoMethod defines model for FontUploadLink.UploadInfo.Method.
+type FontUploadLinkUploadInfoMethod string
 
 // Job Render job with current status, progress, and detailed statistics
 type Job struct {
@@ -450,6 +479,9 @@ type Job struct {
 
 // JobAsset Asset to be used in job rendering, containing source information and target layer details. For function assets, provide the function identifier in `name` and arguments in `params`.
 type JobAsset struct {
+	// Composition Name of the composition whose layer the asset changes. Without it, matching layers in every composition are changed.
+	Composition *string `json:"composition,omitempty"`
+
 	// Conform When true for video, image, or audio assets, the worker normalizes the downloaded media to a render-engine-safe target format before assembly. If omitted, the API auto-enables conform for known risky inputs such as WebM, WebP, GIF, and OGG/OGA sources. GIF inputs are converted to a ProRes 4444 MOV file and treated as video.
 	Conform *bool `json:"conform,omitempty"`
 
@@ -462,11 +494,17 @@ type JobAsset struct {
 	// Params Optional parameters for function assets. For supported NX layer functions (`nx:layer-autoscale`, `nx:layer-duration-set`, `nx:layer-start-set`, `nx:layer-state-set`, `nx:solid-color-set`, `nx:text-params-set`), `params.layerName` accepts a single string or an array of strings. When an array is provided, the API expands the function asset into multiple per-layer assets while preserving the original `assets` order.
 	Params *JobAsset_Params `json:"params,omitempty"`
 
+	// Property For `data` assets: the layer property to set, for example `Source Text` or `Color`.
+	Property *string `json:"property,omitempty"`
+
 	// Src Public HTTP(S), native s3:/gs:, inline data:, or a file: URL inside the current job work directory. The worker rejects local paths and symlinks escaping that directory. Other schemes and non-public network destinations are rejected.
 	Src *string `json:"src,omitempty"`
 
 	// Type Asset type (e.g., image, video, audio, text, data, script, job)
-	Type                 string                 `json:"type"`
+	Type string `json:"type"`
+
+	// Value For `text`, `data` and `essential` assets: the value to set, such as a string, a number or an RGB array from 0 to 1.
+	Value                interface{}            `json:"value,omitempty"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
 
@@ -522,8 +560,8 @@ type JobAssetNested struct {
 
 	// Template Template configuration for the child job
 	Template struct {
-		// Composition Composition name to render in the child job (required)
-		Composition string `json:"composition"`
+		// Composition Composition name to render in the child job. Required unless the template is a .mogrt, for which Nexrender supplies it.
+		Composition *string `json:"composition,omitempty"`
 
 		// Id Template ID for the child job (required)
 		Id string `json:"id"`
@@ -694,11 +732,11 @@ type JobCreationChild struct {
 	// OutputUrl URL where the child job's rendered output will be available. Absent for nx:genai children: the generated file's extension is known only when generation finishes.
 	OutputUrl *string `json:"outputUrl,omitempty"`
 
-	// Status 'queued', or 'pending' for a child waiting on child jobs of its own
-	Status JobCreationChildStatus `json:"status"`
+	// Status 'queued', or 'pending' for a child waiting on child jobs of its own. Absent from join (POST /jobs/join) responses.
+	Status *JobCreationChildStatus `json:"status,omitempty"`
 }
 
-// JobCreationChildStatus 'queued', or 'pending' for a child waiting on child jobs of its own
+// JobCreationChildStatus 'queued', or 'pending' for a child waiting on child jobs of its own. Absent from join (POST /jobs/join) responses.
 type JobCreationChildStatus string
 
 // JobCreationResponse Response after creating a job, includes children info for parent jobs
@@ -746,17 +784,17 @@ type JobWebhook struct {
 	// Data Custom data payload to include with webhook notifications
 	Data *map[string]interface{} `json:"data,omitempty"`
 
-	// Headers Additional HTTP headers to include in webhook requests
+	// Headers Additional HTTP headers to include in webhook requests. A JSON body keeps Content-Type: application/json unless these set their own content type.
 	Headers *map[string]interface{} `json:"headers,omitempty"`
 
-	// Method HTTP method to use when calling the webhook endpoint
+	// Method HTTP method to use when calling the webhook endpoint. POST and PUT send the payload as a JSON body; GET and DELETE send it as query parameters, with no body.
 	Method *JobWebhookMethod `json:"method,omitempty"`
 
 	// Url Target webhook URL that will receive job status updates
 	Url string `json:"url"`
 }
 
-// JobWebhookMethod HTTP method to use when calling the webhook endpoint
+// JobWebhookMethod HTTP method to use when calling the webhook endpoint. POST and PUT send the payload as a JSON body; GET and DELETE send it as query parameters, with no body.
 type JobWebhookMethod string
 
 // JoinJobAsset A job asset that will be rendered first and its output included in the stitch
@@ -782,8 +820,8 @@ type JoinJobAsset struct {
 
 	// Template Template configuration for the child job
 	Template struct {
-		// Composition Composition name to render
-		Composition string `json:"composition"`
+		// Composition Composition name to render. Required unless the template is a .mogrt, for which Nexrender supplies it.
+		Composition *string `json:"composition,omitempty"`
 
 		// Id Template ID for the child job
 		Id string `json:"id"`
@@ -886,7 +924,7 @@ type Secret struct {
 
 // SecretCreation Configuration for creating a secret
 type SecretCreation struct {
-	// Name Secret name/key for identification and reference
+	// Name Secret name/key for identification and reference: uppercase letters, digits and underscores
 	Name string `json:"name"`
 
 	// Value Secret value to store securely (will be encrypted)
@@ -925,33 +963,40 @@ type Template struct {
 	// Engine What renders the template: After Effects, or Lottie (a Lottie .json, .zip or .lottie, parsed and rendered on action workers). Jobs from a Lottie template render with settings.engine "lottie".
 	Engine *TemplateEngine `json:"engine,omitempty"`
 
-	// Error Error message if template processing or validation failed (null if successful)
-	Error *string `json:"error"`
+	// Error Error message if template processing or validation failed. Present only when status is error.
+	Error *string `json:"error,omitempty"`
 
 	// Id Unique template identifier used for referencing in jobs and API operations
 	Id *string `json:"id,omitempty"`
 
 	// Layers List of layers available for asset replacement and manipulation
-	Layers *[]string `json:"layers,omitempty"`
+	Layers *[]Template_Layers_Item `json:"layers,omitempty"`
 
 	// Mogrt Motion Graphics Template specific metadata and properties
 	Mogrt *map[string]interface{} `json:"mogrt,omitempty"`
 
-	// Status Current processing status (awaiting_upload, processing, uploaded, error)
+	// Status Current processing status (awaiting_upload, downloading, processing, uploaded, error)
 	Status *string `json:"status,omitempty"`
 
-	// Type Template file format (aep, zip, or mogrt)
+	// Type Template file format (aep, zip, mogrt, json or lottie)
 	Type *string `json:"type,omitempty"`
 
 	// UpdatedAt ISO timestamp of the most recent template modification
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
-
-	// UploadInfo Presigned upload URL and metadata for securely uploading template files to cloud storage
-	UploadInfo *TemplateUploadInfo `json:"uploadInfo,omitempty"`
 }
 
 // TemplateEngine What renders the template: After Effects, or Lottie (a Lottie .json, .zip or .lottie, parsed and rendered on action workers). Jobs from a Lottie template render with settings.engine "lottie".
 type TemplateEngine string
+
+// Template_Layers_Item Individual layer within the template
+type Template_Layers_Item struct {
+	// Composition Name of the composition that holds the layer
+	Composition *string `json:"composition,omitempty"`
+
+	// LayerName Layer name
+	LayerName            *string                `json:"layerName,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
 
 // TemplateComposition After Effects composition discovered during template processing
 type TemplateComposition struct {
@@ -1043,7 +1088,7 @@ type TemplateLayer struct {
 // TemplateUpdate Fields that can be updated for an existing template
 type TemplateUpdate struct {
 	// DisplayName Updated human-readable name for the template
-	DisplayName *string `json:"displayName,omitempty"`
+	DisplayName string `json:"displayName"`
 }
 
 // TemplateUploadInfo Presigned upload URL and metadata for securely uploading template files to cloud storage
@@ -1077,6 +1122,9 @@ type TemplateV3 struct {
 
 	// Engine What renders the template: After Effects, or Lottie (a Lottie .json, .zip or .lottie, parsed and rendered on action workers). Jobs from a Lottie template render with settings.engine "lottie".
 	Engine *TemplateV3Engine `json:"engine,omitempty"`
+
+	// Error Why processing failed. Present only when status is error.
+	Error *string `json:"error,omitempty"`
 
 	// Id Unique template identifier used for referencing in jobs and API operations
 	Id string `json:"id"`
@@ -1113,6 +1161,9 @@ type ValidationErrorResponse struct {
 
 	// Error Main error message
 	Error *string `json:"error,omitempty"`
+
+	// ErrorCode Machine-readable error code, present on some errors that are not field validation failures
+	ErrorCode *string `json:"errorCode,omitempty"`
 }
 
 // UploadFontMultipartBody defines parameters for UploadFont.
@@ -1124,6 +1175,18 @@ type UploadFontMultipartBody struct {
 	Font *openapi_types.File `json:"font,omitempty"`
 }
 
+// CreateFontUploadLinkJSONBody defines parameters for CreateFontUploadLink.
+type CreateFontUploadLinkJSONBody struct {
+	// FileName The font's file name, ending in .ttf, without slashes, quotes or control characters. The font keeps it; jobs refer to it.
+	FileName string `json:"fileName"`
+}
+
+// CompleteFontUploadJSONBody defines parameters for CompleteFontUpload.
+type CompleteFontUploadJSONBody struct {
+	// FamilyName Optional font family name override (auto-detected if not provided)
+	FamilyName *string `json:"familyName,omitempty"`
+}
+
 // ListJobsParams defines parameters for ListJobs.
 type ListJobsParams struct {
 	// Minimal Return minimal job data (excludes detailed stats and assets for performance)
@@ -1132,33 +1195,24 @@ type ListJobsParams struct {
 	// From Starting offset for pagination (0-indexed)
 	From *int `form:"from,omitempty" json:"from,omitempty"`
 
-	// Limit Maximum number of jobs to return in a single request
+	// Limit Maximum number of jobs to return in a single request (1000 when not set)
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// FromDate Filter jobs created after this date (ISO 8601 format)
+	// FromDate Filter jobs created at or after this date (ISO 8601 format). Applies only together with to_date; either one alone is ignored.
 	FromDate *time.Time `form:"from_date,omitempty" json:"from_date,omitempty"`
 
-	// ToDate Filter jobs created before this date (ISO 8601 format)
+	// ToDate Filter jobs created at or before this date (ISO 8601 format), later than from_date. Applies only together with from_date; either one alone is ignored.
 	ToDate *time.Time `form:"to_date,omitempty" json:"to_date,omitempty"`
 
-	// States Comma-separated list of job states to include (e.g., "queued,processing,finished")
+	// States Comma-separated list of stored job states to include (e.g., "queued,render:dorender,finished"). Valid states: new, queued, picked, started, render:setup, render:predownload, render:download, render:postdownload, render:prerender, render:script, render:dorender, render:postrender, render:cleanup, finished, error. A job waiting for its child jobs is stored as new (job creation reports it as pending); a cancelled job is stored as error (shown as manually_cancelled). Any other value is refused with 400.
 	States *string `form:"states,omitempty" json:"states,omitempty"`
 
-	// ExcludeStates Comma-separated list of job states to exclude from results
+	// ExcludeStates Comma-separated list of stored job states to exclude from results; the same values as states. Any other value is refused with 400.
 	ExcludeStates *string `form:"exclude_states,omitempty" json:"exclude_states,omitempty"`
-
-	// Sort Sort order for job results and pickup priority
-	Sort *ListJobsParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
-
-	// Tags Filter by comma-separated tags (alphanumeric, hyphens, underscores only)
-	Tags *string `form:"tags,omitempty" json:"tags,omitempty"`
 }
 
 // ListJobsParamsMinimal defines parameters for ListJobs.
 type ListJobsParamsMinimal string
-
-// ListJobsParamsSort defines parameters for ListJobs.
-type ListJobsParamsSort string
 
 // UpdateTemplateJSONBody defines parameters for UpdateTemplate.
 type UpdateTemplateJSONBody struct {
@@ -1188,6 +1242,12 @@ type CreateBatchJSONRequestBody = BatchCreation
 
 // UploadFontMultipartRequestBody defines body for UploadFont for multipart/form-data ContentType.
 type UploadFontMultipartRequestBody UploadFontMultipartBody
+
+// CreateFontUploadLinkJSONRequestBody defines body for CreateFontUploadLink for application/json ContentType.
+type CreateFontUploadLinkJSONRequestBody CreateFontUploadLinkJSONBody
+
+// CompleteFontUploadJSONRequestBody defines body for CompleteFontUpload for application/json ContentType.
+type CompleteFontUploadJSONRequestBody CompleteFontUploadJSONBody
 
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobCreation
@@ -1232,6 +1292,14 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
+	if raw, found := object["composition"]; found {
+		err = json.Unmarshal(raw, &a.Composition)
+		if err != nil {
+			return fmt.Errorf("error reading 'composition': %w", err)
+		}
+		delete(object, "composition")
+	}
+
 	if raw, found := object["conform"]; found {
 		err = json.Unmarshal(raw, &a.Conform)
 		if err != nil {
@@ -1264,6 +1332,14 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 		delete(object, "params")
 	}
 
+	if raw, found := object["property"]; found {
+		err = json.Unmarshal(raw, &a.Property)
+		if err != nil {
+			return fmt.Errorf("error reading 'property': %w", err)
+		}
+		delete(object, "property")
+	}
+
 	if raw, found := object["src"]; found {
 		err = json.Unmarshal(raw, &a.Src)
 		if err != nil {
@@ -1278,6 +1354,14 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'type': %w", err)
 		}
 		delete(object, "type")
+	}
+
+	if raw, found := object["value"]; found {
+		err = json.Unmarshal(raw, &a.Value)
+		if err != nil {
+			return fmt.Errorf("error reading 'value': %w", err)
+		}
+		delete(object, "value")
 	}
 
 	if len(object) != 0 {
@@ -1298,6 +1382,13 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 func (a JobAsset) MarshalJSON() ([]byte, error) {
 	var err error
 	object := make(map[string]json.RawMessage)
+
+	if a.Composition != nil {
+		object["composition"], err = json.Marshal(a.Composition)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'composition': %w", err)
+		}
+	}
 
 	if a.Conform != nil {
 		object["conform"], err = json.Marshal(a.Conform)
@@ -1327,6 +1418,13 @@ func (a JobAsset) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.Property != nil {
+		object["property"], err = json.Marshal(a.Property)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'property': %w", err)
+		}
+	}
+
 	if a.Src != nil {
 		object["src"], err = json.Marshal(a.Src)
 		if err != nil {
@@ -1337,6 +1435,11 @@ func (a JobAsset) MarshalJSON() ([]byte, error) {
 	object["type"], err = json.Marshal(a.Type)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'type': %w", err)
+	}
+
+	object["value"], err = json.Marshal(a.Value)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'value': %w", err)
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -1673,6 +1776,89 @@ func (a JobTemplate) MarshalJSON() ([]byte, error) {
 		object["src"], err = json.Marshal(a.Src)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'src': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for Template_Layers_Item. Returns the specified
+// element and whether it was found
+func (a Template_Layers_Item) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for Template_Layers_Item
+func (a *Template_Layers_Item) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for Template_Layers_Item to handle AdditionalProperties
+func (a *Template_Layers_Item) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["composition"]; found {
+		err = json.Unmarshal(raw, &a.Composition)
+		if err != nil {
+			return fmt.Errorf("error reading 'composition': %w", err)
+		}
+		delete(object, "composition")
+	}
+
+	if raw, found := object["layerName"]; found {
+		err = json.Unmarshal(raw, &a.LayerName)
+		if err != nil {
+			return fmt.Errorf("error reading 'layerName': %w", err)
+		}
+		delete(object, "layerName")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for Template_Layers_Item to handle AdditionalProperties
+func (a Template_Layers_Item) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Composition != nil {
+		object["composition"], err = json.Marshal(a.Composition)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'composition': %w", err)
+		}
+	}
+
+	if a.LayerName != nil {
+		object["layerName"], err = json.Marshal(a.LayerName)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'layerName': %w", err)
 		}
 	}
 
@@ -2290,6 +2476,16 @@ type ClientInterface interface {
 	// UploadFontWithBody request with any body
 	UploadFontWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateFontUploadLinkWithBody request with any body
+	CreateFontUploadLinkWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CreateFontUploadLink(ctx context.Context, body CreateFontUploadLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CompleteFontUploadWithBody request with any body
+	CompleteFontUploadWithBody(ctx context.Context, uploadId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	CompleteFontUpload(ctx context.Context, uploadId string, body CompleteFontUploadJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// DeleteFont request
 	DeleteFont(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -2437,6 +2633,54 @@ func (c *Client) ListFonts(ctx context.Context, reqEditors ...RequestEditorFn) (
 
 func (c *Client) UploadFontWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUploadFontRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateFontUploadLinkWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateFontUploadLinkRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CreateFontUploadLink(ctx context.Context, body CreateFontUploadLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateFontUploadLinkRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CompleteFontUploadWithBody(ctx context.Context, uploadId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteFontUploadRequestWithBody(c.Server, uploadId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) CompleteFontUpload(ctx context.Context, uploadId string, body CompleteFontUploadJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompleteFontUploadRequest(c.Server, uploadId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2971,6 +3215,93 @@ func NewUploadFontRequestWithBody(server string, contentType string, body io.Rea
 	return req, nil
 }
 
+// NewCreateFontUploadLinkRequest calls the generic CreateFontUploadLink builder with application/json body
+func NewCreateFontUploadLinkRequest(server string, body CreateFontUploadLinkJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateFontUploadLinkRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateFontUploadLinkRequestWithBody generates requests for CreateFontUploadLink with any type of body
+func NewCreateFontUploadLinkRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/fonts/uploads")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCompleteFontUploadRequest calls the generic CompleteFontUpload builder with application/json body
+func NewCompleteFontUploadRequest(server string, uploadId string, body CompleteFontUploadJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCompleteFontUploadRequestWithBody(server, uploadId, "application/json", bodyReader)
+}
+
+// NewCompleteFontUploadRequestWithBody generates requests for CompleteFontUpload with any type of body
+func NewCompleteFontUploadRequestWithBody(server string, uploadId string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithLocation("simple", false, "uploadId", runtime.ParamLocationPath, uploadId)
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/fonts/uploads/%s/complete", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest("POST", queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewDeleteFontRequest generates requests for DeleteFont
 func NewDeleteFontRequest(server string, id string) (*http.Request, error) {
 	var err error
@@ -3160,38 +3491,6 @@ func NewListJobsRequest(server string, params *ListJobsParams) (*http.Request, e
 		if params.ExcludeStates != nil {
 
 			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "exclude_states", runtime.ParamLocationQuery, *params.ExcludeStates); err != nil {
-				return nil, err
-			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-				return nil, err
-			} else {
-				for k, v := range parsed {
-					for _, v2 := range v {
-						queryValues.Add(k, v2)
-					}
-				}
-			}
-
-		}
-
-		if params.Sort != nil {
-
-			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "sort", runtime.ParamLocationQuery, *params.Sort); err != nil {
-				return nil, err
-			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
-				return nil, err
-			} else {
-				for k, v := range parsed {
-					for _, v2 := range v {
-						queryValues.Add(k, v2)
-					}
-				}
-			}
-
-		}
-
-		if params.Tags != nil {
-
-			if queryFrag, err := runtime.StyleParamWithLocation("form", true, "tags", runtime.ParamLocationQuery, *params.Tags); err != nil {
 				return nil, err
 			} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
 				return nil, err
@@ -4081,6 +4380,16 @@ type ClientWithResponsesInterface interface {
 	// UploadFontWithBodyWithResponse request with any body
 	UploadFontWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadFontResponse, error)
 
+	// CreateFontUploadLinkWithBodyWithResponse request with any body
+	CreateFontUploadLinkWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateFontUploadLinkResponse, error)
+
+	CreateFontUploadLinkWithResponse(ctx context.Context, body CreateFontUploadLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateFontUploadLinkResponse, error)
+
+	// CompleteFontUploadWithBodyWithResponse request with any body
+	CompleteFontUploadWithBodyWithResponse(ctx context.Context, uploadId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteFontUploadResponse, error)
+
+	CompleteFontUploadWithResponse(ctx context.Context, uploadId string, body CompleteFontUploadJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteFontUploadResponse, error)
+
 	// DeleteFontWithResponse request
 	DeleteFontWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*DeleteFontResponse, error)
 
@@ -4274,7 +4583,8 @@ type UploadFontResponse struct {
 	JSON201      *Font
 	JSON400      *ErrorResponse
 	JSON401      *ErrorResponse
-	JSON413      *ErrorResponse
+	JSON403      *ErrorResponse
+	JSON409      *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -4293,12 +4603,64 @@ func (r UploadFontResponse) StatusCode() int {
 	return 0
 }
 
+type CreateFontUploadLinkResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *FontUploadLink
+	JSON400      *ErrorResponse
+	JSON401      *ErrorResponse
+	JSON403      *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateFontUploadLinkResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateFontUploadLinkResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type CompleteFontUploadResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON201      *Font
+	JSON400      *ErrorResponse
+	JSON401      *ErrorResponse
+	JSON403      *ErrorResponse
+	JSON404      *ErrorResponse
+	JSON409      *ErrorResponse
+}
+
+// Status returns HTTPResponse.Status
+func (r CompleteFontUploadResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CompleteFontUploadResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
 type DeleteFontResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON400      *ErrorResponse
 	JSON401      *ErrorResponse
 	JSON404      *ErrorResponse
-	JSON409      *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -4321,6 +4683,7 @@ type GetFontResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *Font
+	JSON400      *ErrorResponse
 	JSON401      *ErrorResponse
 	JSON404      *ErrorResponse
 }
@@ -4345,7 +4708,7 @@ type ListJobsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *[]Job
-	JSON400      *ErrorResponse
+	JSON400      *ValidationErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -4370,6 +4733,7 @@ type CreateJobResponse struct {
 	JSON201      *JobCreationResponse
 	JSON400      *ValidationErrorResponse
 	JSON401      *ErrorResponse
+	JSON403      *ErrorResponse
 	JSON404      *ErrorResponse
 }
 
@@ -4422,6 +4786,7 @@ type CreateJoinJobResponse struct {
 	JSON201      *JobCreationResponse
 	JSON400      *ValidationErrorResponse
 	JSON401      *ErrorResponse
+	JSON403      *ErrorResponse
 	JSON404      *ErrorResponse
 }
 
@@ -4445,7 +4810,9 @@ type GetJobResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *Job
+	JSON400      *ErrorResponse
 	JSON401      *ErrorResponse
+	JSON403      *ErrorResponse
 	JSON404      *ErrorResponse
 }
 
@@ -4638,9 +5005,16 @@ func (r ListTemplatesResponse) StatusCode() int {
 type CreateOrUpdateTemplateResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON201      *Template
-	JSON400      *ValidationErrorResponse
-	JSON401      *ErrorResponse
+	JSON201      *struct {
+		// Template Complete template object with metadata, processing status, and content information
+		Template Template `json:"template"`
+
+		// UploadInfo Presigned upload URL and metadata for securely uploading template files to cloud storage
+		UploadInfo *TemplateUploadInfo `json:"uploadInfo,omitempty"`
+	}
+	JSON400 *ValidationErrorResponse
+	JSON401 *ErrorResponse
+	JSON403 *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -4662,9 +5036,9 @@ func (r CreateOrUpdateTemplateResponse) StatusCode() int {
 type DeleteTemplateResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	JSON400      *ErrorResponse
 	JSON401      *ErrorResponse
 	JSON404      *ErrorResponse
-	JSON409      *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -4687,6 +5061,7 @@ type GetTemplateResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	JSON200      *Template
+	JSON400      *ErrorResponse
 	JSON401      *ErrorResponse
 	JSON404      *ErrorResponse
 }
@@ -4710,10 +5085,13 @@ func (r GetTemplateResponse) StatusCode() int {
 type UpdateTemplateResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
-	JSON200      *Template
-	JSON400      *ValidationErrorResponse
-	JSON401      *ErrorResponse
-	JSON404      *ErrorResponse
+	JSON200      *struct {
+		// Template Complete template object with metadata, processing status, and content information
+		Template Template `json:"template"`
+	}
+	JSON400 *ValidationErrorResponse
+	JSON401 *ErrorResponse
+	JSON404 *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -4739,9 +5117,9 @@ type GetTemplateDownloadUrlResponse struct {
 		// Url Presigned download URL with temporary access (expires after set time)
 		Url *string `json:"url,omitempty"`
 	}
+	JSON400 *ErrorResponse
 	JSON401 *ErrorResponse
 	JSON404 *ErrorResponse
-	JSON410 *ErrorResponse
 }
 
 // Status returns HTTPResponse.Status
@@ -4767,7 +5145,9 @@ type GetTemplateUploadUrlResponse struct {
 		// UploadInfo Presigned upload URL and metadata for securely uploading template files to cloud storage
 		UploadInfo TemplateUploadInfo `json:"uploadInfo"`
 	}
+	JSON400 *ErrorResponse
 	JSON401 *ErrorResponse
+	JSON403 *ErrorResponse
 	JSON404 *ErrorResponse
 }
 
@@ -4936,6 +5316,40 @@ func (c *ClientWithResponses) UploadFontWithBodyWithResponse(ctx context.Context
 		return nil, err
 	}
 	return ParseUploadFontResponse(rsp)
+}
+
+// CreateFontUploadLinkWithBodyWithResponse request with arbitrary body returning *CreateFontUploadLinkResponse
+func (c *ClientWithResponses) CreateFontUploadLinkWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateFontUploadLinkResponse, error) {
+	rsp, err := c.CreateFontUploadLinkWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateFontUploadLinkResponse(rsp)
+}
+
+func (c *ClientWithResponses) CreateFontUploadLinkWithResponse(ctx context.Context, body CreateFontUploadLinkJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateFontUploadLinkResponse, error) {
+	rsp, err := c.CreateFontUploadLink(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateFontUploadLinkResponse(rsp)
+}
+
+// CompleteFontUploadWithBodyWithResponse request with arbitrary body returning *CompleteFontUploadResponse
+func (c *ClientWithResponses) CompleteFontUploadWithBodyWithResponse(ctx context.Context, uploadId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteFontUploadResponse, error) {
+	rsp, err := c.CompleteFontUploadWithBody(ctx, uploadId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompleteFontUploadResponse(rsp)
+}
+
+func (c *ClientWithResponses) CompleteFontUploadWithResponse(ctx context.Context, uploadId string, body CompleteFontUploadJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteFontUploadResponse, error) {
+	rsp, err := c.CompleteFontUpload(ctx, uploadId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompleteFontUploadResponse(rsp)
 }
 
 // DeleteFontWithResponse request returning *DeleteFontResponse
@@ -5439,12 +5853,127 @@ func ParseUploadFontResponse(rsp *http.Response) (*UploadFontResponse, error) {
 		}
 		response.JSON401 = &dest
 
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 413:
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
-		response.JSON413 = &dest
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateFontUploadLinkResponse parses an HTTP response from a CreateFontUploadLinkWithResponse call
+func ParseCreateFontUploadLinkResponse(rsp *http.Response) (*CreateFontUploadLinkResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateFontUploadLinkResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest FontUploadLink
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCompleteFontUploadResponse parses an HTTP response from a CompleteFontUploadWithResponse call
+func ParseCompleteFontUploadResponse(rsp *http.Response) (*CompleteFontUploadResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CompleteFontUploadResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Font
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 
@@ -5465,6 +5994,13 @@ func ParseDeleteFontResponse(rsp *http.Response) (*DeleteFontResponse, error) {
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -5478,13 +6014,6 @@ func ParseDeleteFontResponse(rsp *http.Response) (*DeleteFontResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON409 = &dest
 
 	}
 
@@ -5511,6 +6040,13 @@ func ParseGetFontResponse(rsp *http.Response) (*GetFontResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest ErrorResponse
@@ -5553,7 +6089,7 @@ func ParseListJobsResponse(rsp *http.Response) (*ListJobsResponse, error) {
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
-		var dest ErrorResponse
+		var dest ValidationErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -5598,6 +6134,13 @@ func ParseCreateJobResponse(rsp *http.Response) (*CreateJobResponse, error) {
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest ErrorResponse
@@ -5707,6 +6250,13 @@ func ParseCreateJoinJobResponse(rsp *http.Response) (*CreateJoinJobResponse, err
 		}
 		response.JSON401 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -5740,12 +6290,26 @@ func ParseGetJobResponse(rsp *http.Response) (*GetJobResponse, error) {
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest ErrorResponse
@@ -6068,7 +6632,13 @@ func ParseCreateOrUpdateTemplateResponse(rsp *http.Response) (*CreateOrUpdateTem
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest Template
+		var dest struct {
+			// Template Complete template object with metadata, processing status, and content information
+			Template Template `json:"template"`
+
+			// UploadInfo Presigned upload URL and metadata for securely uploading template files to cloud storage
+			UploadInfo *TemplateUploadInfo `json:"uploadInfo,omitempty"`
+		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -6087,6 +6657,13 @@ func ParseCreateOrUpdateTemplateResponse(rsp *http.Response) (*CreateOrUpdateTem
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	}
 
@@ -6107,6 +6684,13 @@ func ParseDeleteTemplateResponse(rsp *http.Response) (*DeleteTemplateResponse, e
 	}
 
 	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -6120,13 +6704,6 @@ func ParseDeleteTemplateResponse(rsp *http.Response) (*DeleteTemplateResponse, e
 			return nil, err
 		}
 		response.JSON404 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON409 = &dest
 
 	}
 
@@ -6153,6 +6730,13 @@ func ParseGetTemplateResponse(rsp *http.Response) (*GetTemplateResponse, error) 
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest ErrorResponse
@@ -6188,7 +6772,10 @@ func ParseUpdateTemplateResponse(rsp *http.Response) (*UpdateTemplateResponse, e
 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Template
+		var dest struct {
+			// Template Complete template object with metadata, processing status, and content information
+			Template Template `json:"template"`
+		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -6244,6 +6831,13 @@ func ParseGetTemplateDownloadUrlResponse(rsp *http.Response) (*GetTemplateDownlo
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -6257,13 +6851,6 @@ func ParseGetTemplateDownloadUrlResponse(rsp *http.Response) (*GetTemplateDownlo
 			return nil, err
 		}
 		response.JSON404 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 410:
-		var dest ErrorResponse
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON410 = &dest
 
 	}
 
@@ -6294,12 +6881,26 @@ func ParseGetTemplateUploadUrlResponse(rsp *http.Response) (*GetTemplateUploadUr
 		}
 		response.JSON200 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest ErrorResponse
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
 		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest ErrorResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest ErrorResponse

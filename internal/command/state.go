@@ -2,9 +2,11 @@ package command
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/nexrender/nexrender-cli/internal/client"
 	"github.com/nexrender/nexrender-cli/internal/clierr"
 	"github.com/nexrender/nexrender-cli/internal/config"
+	"github.com/nexrender/nexrender-cli/internal/oauth"
 	"github.com/nexrender/nexrender-cli/internal/output"
 	"golang.org/x/term"
 )
@@ -32,6 +35,9 @@ type State struct {
 	AutoJSON   bool
 	Config     *config.Store
 	Credential auth.Store
+
+	// OpenBrowser opens the sign-in page. Nil means the user opens the printed link.
+	OpenBrowser func(string) error
 }
 
 type Resolved struct {
@@ -39,6 +45,8 @@ type Resolved struct {
 	Server           string `json:"server"`
 	CredentialSource string `json:"credentialSource,omitempty"`
 	Token            string `json:"-"`
+	// Session is set when the credential is a sign-in through the dashboard.
+	Session *auth.Session `json:"-"`
 }
 
 func DefaultState() (*State, error) {
@@ -51,13 +59,14 @@ func DefaultState() (*State, error) {
 		return nil, err
 	}
 	return &State{
-		In:         os.Stdin,
-		Out:        os.Stdout,
-		Err:        os.Stderr,
-		Timeout:    30 * time.Second,
-		AutoJSON:   true,
-		Config:     configStore,
-		Credential: credentialStore,
+		In:          os.Stdin,
+		Out:         os.Stdout,
+		Err:         os.Stderr,
+		Timeout:     30 * time.Second,
+		AutoJSON:    true,
+		Config:      configStore,
+		Credential:  credentialStore,
+		OpenBrowser: oauth.OpenBrowser,
 	}, nil
 }
 
@@ -104,9 +113,28 @@ func (s *State) Resolve(requireToken bool) (Resolved, error) {
 	}
 	resolved := Resolved{Profile: profileName, Server: server}
 	credential, err := s.Credential.Get(profileName)
+	if err == nil && credential.Session != nil {
+		credential, err = s.renewed(profileName, credential)
+		if errors.Is(err, oauth.ErrSignInAgain) {
+			if requireToken {
+				return Resolved{}, &clierr.Error{
+					Code:     "authentication_required",
+					Message:  "the saved sign-in for profile " + profileName + " is no longer valid",
+					Hint:     "Run nexrender auth login to sign in again.",
+					ExitCode: clierr.ExitAuth,
+				}
+			}
+			// The caller only reports on the credential: hand it over as it is.
+			err = nil
+		}
+		if err != nil {
+			return Resolved{}, clierr.Wrap("credential_error", "could not renew the Nexrender sign-in", clierr.ExitAuth, err)
+		}
+	}
 	if err == nil {
 		resolved.Token = credential.Token
 		resolved.CredentialSource = credential.Source
+		resolved.Session = credential.Session
 		return resolved, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
@@ -121,6 +149,54 @@ func (s *State) Resolve(requireToken bool) (Resolved, error) {
 		}
 	}
 	return resolved, nil
+}
+
+// withTimeout bounds one request to the sign-in server by --timeout; zero means no limit, as for API calls.
+func (s *State) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if s.Timeout <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, s.Timeout)
+}
+
+func (s *State) oauthClient() *oauth.Client {
+	return &oauth.Client{HTTP: &http.Client{Timeout: s.Timeout}, OpenBrowser: s.OpenBrowser}
+}
+
+// renewed returns the sign-in with an access token that still has a minute to live, renewing it when it
+// hasn't. The stored refresh token is replaced on every renewal, so runs take turns.
+func (s *State) renewed(profile string, credential auth.Credential) (auth.Credential, error) {
+	const margin = time.Minute
+	if time.Until(credential.Session.ExpiresAt) > margin {
+		return credential, nil
+	}
+	if locker, ok := s.Credential.(auth.Locker); ok {
+		unlock, err := locker.Lock(profile)
+		if err != nil {
+			return credential, err
+		}
+		defer unlock()
+		// Another run may have renewed while this one waited.
+		if latest, err := s.Credential.Get(profile); err == nil && latest.Session != nil {
+			credential = latest
+			if time.Until(credential.Session.ExpiresAt) > margin {
+				return credential, nil
+			}
+		}
+	}
+	ctx, cancel := s.withTimeout(context.Background())
+	defer cancel()
+	tokens, err := s.oauthClient().Refresh(ctx, credential.Session.TokenEndpoint, credential.Session.RefreshToken)
+	if err != nil {
+		return credential, err
+	}
+	session := *credential.Session
+	session.AccessToken, session.RefreshToken, session.ExpiresAt = tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt
+	source, err := s.Credential.Set(profile, session.Encode())
+	if err != nil {
+		return credential, err
+	}
+	return auth.Credential{Token: session.AccessToken, Source: source, Session: &session}, nil
 }
 
 func (s *State) API() (*client.API, Resolved, error) {

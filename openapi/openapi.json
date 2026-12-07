@@ -21,7 +21,7 @@
       "apiToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Bearer token authentication using API tokens for team-based access control.\n\nYou can generate your own API token at: https://app.nexrender.com/settings/api-tokens\n"
+        "description": "Bearer token authentication using API tokens for team-based access control.\n\nYou can generate your own API token at: https://app.nexrender.com/settings/api-tokens\n\nEach token carries abilities: `read` for GET requests, `create` to create templates, jobs, batches, fonts and secrets, `update` to change or cancel them, and `delete` to delete them. A request the token's abilities don't cover returns `403` with an error that names the missing ability, for example `Forbidden - API token lacks the create ability`. Tokens made in the dashboard have all four.\n"
       }
     },
     "schemas": {
@@ -37,6 +37,10 @@
             "type": "string",
             "description": "Font family name (e.g., \"Arial\", \"Helvetica Neue\") extracted from font metadata (or custom)"
           },
+          "styleName": {
+            "type": "string",
+            "description": "Font style name (e.g., \"Bold\") extracted from font metadata; Regular when the font names none"
+          },
           "fileName": {
             "type": "string",
             "description": "Original font file name as uploaded (supports TTF only). This is the file name referenced in pushed jobs."
@@ -47,6 +51,69 @@
             "description": "ISO timestamp when the font was uploaded and processed"
           }
         }
+      },
+      "FontUploadLink": {
+        "type": "object",
+        "description": "A signed link to upload one font file to, and the id that completes the upload",
+        "properties": {
+          "uploadId": {
+            "type": "string",
+            "description": "Pass it to `POST /fonts/uploads/{uploadId}/complete` once the file is uploaded"
+          },
+          "fileName": {
+            "type": "string",
+            "description": "The file name the font will keep"
+          },
+          "uploadInfo": {
+            "type": "object",
+            "description": "The exact request that uploads the file: the file's bytes as the body, with these headers and no API token",
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "Signed upload URL"
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "PUT"
+                ]
+              },
+              "headers": {
+                "type": "object",
+                "description": "Headers the upload request must send",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "expiresIn": {
+                "type": "integer",
+                "description": "Seconds until the link expires"
+              }
+            },
+            "required": [
+              "url",
+              "method",
+              "headers",
+              "expiresIn"
+            ]
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the link expires"
+          },
+          "maxSizeBytes": {
+            "type": "integer",
+            "description": "The largest font file accepted, in bytes"
+          }
+        },
+        "required": [
+          "uploadId",
+          "fileName",
+          "uploadInfo",
+          "expiresAt",
+          "maxSizeBytes"
+        ]
       },
       "JobAsset": {
         "type": "object",
@@ -63,6 +130,17 @@
           "layerName": {
             "type": "string",
             "description": "Target layer name in the After Effects composition where this asset will be applied"
+          },
+          "composition": {
+            "type": "string",
+            "description": "Name of the composition whose layer the asset changes. Without it, matching layers in every composition are changed."
+          },
+          "property": {
+            "type": "string",
+            "description": "For `data` assets: the layer property to set, for example `Source Text` or `Color`."
+          },
+          "value": {
+            "description": "For `text`, `data` and `essential` assets: the value to set, such as a string, a number or an RGB array from 0 to 1."
           },
           "name": {
             "type": "string",
@@ -126,14 +204,14 @@
               },
               "composition": {
                 "type": "string",
-                "description": "Composition name to render in the child job (required)"
+                "description": "Composition name to render in the child job. Required unless the template is a .mogrt, for which Nexrender supplies it."
               },
               "name": {
                 "type": "string",
                 "description": "Template name (optional)"
               }
             },
-            "required": ["id", "composition"]
+            "required": ["id"]
           },
           "assets": {
             "type": "array",
@@ -225,14 +303,14 @@
               },
               "composition": {
                 "type": "string",
-                "description": "Composition name to render"
+                "description": "Composition name to render. Required unless the template is a .mogrt, for which Nexrender supplies it."
               },
               "name": {
                 "type": "string",
                 "description": "Template name (optional)"
               }
             },
-            "required": ["id", "composition"]
+            "required": ["id"]
           },
           "assets": {
             "type": "array",
@@ -352,7 +430,7 @@
           "status": {
             "type": "string",
             "enum": ["queued", "pending"],
-            "description": "'queued', or 'pending' for a child waiting on child jobs of its own"
+            "description": "'queued', or 'pending' for a child waiting on child jobs of its own. Absent from join (POST /jobs/join) responses."
           },
           "function": {
             "type": "string",
@@ -373,7 +451,7 @@
             "description": "This child's own child jobs (only present when it has any)"
           }
         },
-        "required": ["id", "status"]
+        "required": ["id"]
       },
       "JobCreationResponse": {
         "type": "object",
@@ -423,12 +501,12 @@
               "PUT",
               "DELETE"
             ],
-            "description": "HTTP method to use when calling the webhook endpoint",
+            "description": "HTTP method to use when calling the webhook endpoint. POST and PUT send the payload as a JSON body; GET and DELETE send it as query parameters, with no body.",
             "default": "POST"
           },
           "headers": {
             "type": "object",
-            "description": "Additional HTTP headers to include in webhook requests",
+            "description": "Additional HTTP headers to include in webhook requests. A JSON body keeps Content-Type: application/json unless these set their own content type.",
             "additionalProperties": true
           },
           "data": {
@@ -763,7 +841,10 @@
             "maxLength": 255,
             "description": "Updated human-readable name for the template"
           }
-        }
+        },
+        "required": [
+          "displayName"
+        ]
       },
       "TemplateUploadInfo": {
         "type": "object",
@@ -819,7 +900,7 @@
           },
           "type": {
             "type": "string",
-            "description": "Template file format (aep, zip, or mogrt)"
+            "description": "Template file format (aep, zip, mogrt, json or lottie)"
           },
           "displayName": {
             "type": "string",
@@ -827,7 +908,7 @@
           },
           "status": {
             "type": "string",
-            "description": "Current processing status (awaiting_upload, processing, uploaded, error)"
+            "description": "Current processing status (awaiting_upload, downloading, processing, uploaded, error)"
           },
           "createdAt": {
             "type": "string",
@@ -850,8 +931,19 @@
           "layers": {
             "type": "array",
             "items": {
-              "type": "string",
-              "description": "Individual layer name within the template"
+              "type": "object",
+              "description": "Individual layer within the template",
+              "properties": {
+                "layerName": {
+                  "type": "string",
+                  "description": "Layer name"
+                },
+                "composition": {
+                  "type": "string",
+                  "description": "Name of the composition that holds the layer"
+                }
+              },
+              "additionalProperties": true
             },
             "description": "List of layers available for asset replacement and manipulation"
           },
@@ -862,11 +954,7 @@
           },
           "error": {
             "type": "string",
-            "nullable": true,
-            "description": "Error message if template processing or validation failed (null if successful)"
-          },
-          "uploadInfo": {
-            "$ref": "#/components/schemas/TemplateUploadInfo"
+            "description": "Error message if template processing or validation failed. Present only when status is error."
           }
         }
       },
@@ -877,6 +965,10 @@
           "error": {
             "type": "string",
             "description": "Human-readable error message explaining what went wrong"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "Machine-readable error code, present on some errors"
           }
         },
         "required": [
@@ -907,6 +999,10 @@
                 }
               }
             }
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "Machine-readable error code, present on some errors that are not field validation failures"
           }
         }
       },
@@ -981,10 +1077,13 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "Secret name/key for identification and reference"
+            "pattern": "^[A-Z0-9_]+$",
+            "description": "Secret name/key for identification and reference: uppercase letters, digits and underscores"
           },
           "value": {
             "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
             "description": "Secret value to store securely (will be encrypted)"
           }
         },
@@ -1000,7 +1099,7 @@
           "batchId": {
             "type": "string",
             "pattern": "^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$",
-            "description": "Optional client-chosen ULID that makes the request safe to retry. Sending a batch again with the same batchId creates only the jobs that are not in it yet: the response is 200 with status 'replayed' when nothing was missing, or 'partial' when the missing jobs were created. Retries are recognised for 30 days, while the batch's jobs are kept. Requests with the same batchId must not run at the same time: two that overlap on the server can both create jobs. A timeout on your side does not mean the server stopped processing, so after a timeout wait until GET /batches/{id} stops changing before retrying. Without it the API generates one, and a retry creates a new batch."
+            "description": "Optional client-chosen ULID that makes the request safe to retry. Sending a batch again with the same batchId creates only the jobs that are not in it yet: the response is 200 with status 'replayed' when nothing was missing, or 'partial' when the missing jobs were created. Retries are recognised for 30 days, while the batch's jobs are kept. Requests with the same batchId must not run at the same time: two that overlap on the server can both create jobs. A timeout on your side does not mean the server stopped processing, so after a timeout wait until GET /batches/{id} stops changing before retrying. Without it the API generates one, and a retry creates a new batch. A retry returns the batch's existing jobs, so it needs the token's `read` ability as well as `create`: without `read` it returns 403 and creates nothing."
           },
           "jobs": {
             "type": "array",
@@ -1059,7 +1158,7 @@
                 },
                 "status": {
                   "type": "string",
-                  "description": "Initial job status ('queued' or 'pending' for parent jobs)"
+                  "description": "Initial job status ('queued', or 'pending' for jobs waiting on child jobs); the current status for jobs that already existed in the batch"
                 },
                 "outputUrl": {
                   "type": "string",
@@ -1067,18 +1166,9 @@
                 },
                 "children": {
                   "type": "array",
-                  "description": "Child job details (only present for jobs with nested job assets)",
+                  "description": "Child job details (only present for jobs with nested job assets or nx:genai functions)",
                   "items": {
-                    "type": "object",
-                    "properties": {
-                      "id": { "type": "string" },
-                      "status": { "type": "string" },
-                      "outputUrl": { "type": "string" },
-                      "missingFonts": {
-                        "type": "array",
-                        "items": { "type": "string" }
-                      }
-                    }
+                    "$ref": "#/components/schemas/JobCreationChild"
                   }
                 },
                 "missingFonts": {
@@ -1298,6 +1388,10 @@
             "type": "string",
             "format": "date-time",
             "description": "ISO timestamp when the template was last updated"
+          },
+          "error": {
+            "type": "string",
+            "description": "Why processing failed. Present only when status is error."
           }
         },
         "required": [
@@ -1470,11 +1564,22 @@
         },
         "responses": {
           "201": {
-            "description": "Template successfully created with upload information",
+            "description": "Template successfully created. `uploadInfo` is present unless the request set `src`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Template"
+                  "type": "object",
+                  "properties": {
+                    "template": {
+                      "$ref": "#/components/schemas/Template"
+                    },
+                    "uploadInfo": {
+                      "$ref": "#/components/schemas/TemplateUploadInfo"
+                    }
+                  },
+                  "required": [
+                    "template"
+                  ]
                 }
               }
             }
@@ -1491,6 +1596,16 @@
           },
           "401": {
             "description": "Unauthorized - invalid or missing API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden - the API token lacks the create ability, or the team's trial has expired",
             "content": {
               "application/json": {
                 "schema": {
@@ -1628,6 +1743,16 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid template id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized - invalid or missing API token",
             "content": {
@@ -1679,6 +1804,16 @@
           "204": {
             "description": "Template successfully deleted"
           },
+          "400": {
+            "description": "Invalid template id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized - invalid or missing API token",
             "content": {
@@ -1691,16 +1826,6 @@
           },
           "404": {
             "description": "Template not found - the specified template ID does not exist",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict - template is currently in use by active jobs and cannot be deleted",
             "content": {
               "application/json": {
                 "schema": {
@@ -1755,13 +1880,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Template"
+                  "type": "object",
+                  "properties": {
+                    "template": {
+                      "$ref": "#/components/schemas/Template"
+                    }
+                  },
+                  "required": [
+                    "template"
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Invalid request - malformed update data or invalid display name",
+            "description": "Invalid request - invalid template id, malformed update data or invalid display name",
             "content": {
               "application/json": {
                 "schema": {
@@ -2117,6 +2250,16 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid template id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized - invalid or missing API token",
             "content": {
@@ -2128,17 +2271,7 @@
             }
           },
           "404": {
-            "description": "Template not found - the specified template ID does not exist",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "Template file no longer available - file may have been deleted or expired",
+            "description": "Template not found, or its file is not available for download yet",
             "content": {
               "application/json": {
                 "schema": {
@@ -2193,8 +2326,28 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid template id, or the template was abandoned: create a new template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized - invalid or missing API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden - the API token lacks the update ability, or the team's trial has expired",
             "content": {
               "application/json": {
                 "schema": {
@@ -2271,6 +2424,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden - the API token lacks the create ability, or the request uses something the team has no access to (errorCode says what)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Template not found - the specified template ID does not exist",
             "content": {
@@ -2289,12 +2452,12 @@
       },
       "get": {
         "summary": "List jobs",
-        "description": "Retrieve a filtered and paginated list of render jobs with various query options for job management and monitoring",
+        "description": "Retrieve a filtered and paginated list of render jobs, newest first, with various query options for job management and monitoring",
         "x-mint": {
           "mcp": {
             "enabled": true,
             "name": "list-jobs",
-            "description": "Retrieve a paginated list of render jobs. Supports filters for state, tags, creation date ranges, and sort order."
+            "description": "Retrieve a paginated list of render jobs, newest first. Supports filters for state and creation date range."
           }
         },
         "parameters": [
@@ -2325,9 +2488,10 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 1000
+              "maximum": 1000,
+              "default": 1000
             },
-            "description": "Maximum number of jobs to return in a single request"
+            "description": "Maximum number of jobs to return in a single request (1000 when not set)"
           },
           {
             "in": "query",
@@ -2336,7 +2500,7 @@
               "type": "string",
               "format": "date-time"
             },
-            "description": "Filter jobs created after this date (ISO 8601 format)"
+            "description": "Filter jobs created at or after this date (ISO 8601 format). Applies only together with to_date; either one alone is ignored."
           },
           {
             "in": "query",
@@ -2345,7 +2509,7 @@
               "type": "string",
               "format": "date-time"
             },
-            "description": "Filter jobs created before this date (ISO 8601 format)"
+            "description": "Filter jobs created at or before this date (ISO 8601 format), later than from_date. Applies only together with from_date; either one alone is ignored."
           },
           {
             "in": "query",
@@ -2353,7 +2517,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Comma-separated list of job states to include (e.g., \"queued,processing,finished\")"
+            "description": "Comma-separated list of stored job states to include (e.g., \"queued,render:dorender,finished\"). Valid states: new, queued, picked, started, render:setup, render:predownload, render:download, render:postdownload, render:prerender, render:script, render:dorender, render:postrender, render:cleanup, finished, error. A job waiting for its child jobs is stored as new (job creation reports it as pending); a cancelled job is stored as error (shown as manually_cancelled). Any other value is refused with 400."
           },
           {
             "in": "query",
@@ -2361,31 +2525,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Comma-separated list of job states to exclude from results"
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "random",
-                "newest_first",
-                "oldest_first",
-                "priority"
-              ],
-              "default": "oldest_first"
-            },
-            "description": "Sort order for job results and pickup priority"
-          },
-          {
-            "in": "query",
-            "name": "tags",
-            "schema": {
-              "type": "string",
-              "pattern": "^[a-zA-Z0-9-_]+(,[a-zA-Z0-9-_]+)*$"
-            },
-            "description": "Filter by comma-separated tags (alphanumeric, hyphens, underscores only)"
+            "description": "Comma-separated list of stored job states to exclude from results; the same values as states. Any other value is refused with 400."
           }
         ],
         "responses": {
@@ -2403,11 +2543,11 @@
             }
           },
           "400": {
-            "description": "Invalid query parameters - malformed date filters or invalid pagination values",
+            "description": "Invalid query parameters - malformed date filters, invalid pagination values or an unknown state",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/ValidationErrorResponse"
                 }
               }
             }
@@ -2425,7 +2565,7 @@
     "/jobs/cancel": {
       "post": {
         "summary": "Cancel multiple jobs",
-        "description": "Cancel multiple jobs by ID. Each explicitly requested job must be in a cancellable state. Related parent, child, or sibling jobs discovered through nesting are cancelled on a best-effort basis and included in the response, including sibling cascades from child cancellation.",
+        "description": "Cancel multiple jobs by ID. Each explicitly requested job must be in a cancellable state, or nothing is cancelled. A job is cancellable while it is queued, or while it is new and waits for child jobs and no job below it, at any level, has started. Related parent, child, or sibling jobs discovered through nesting are cancelled on a best-effort basis and included in the response, including sibling cascades from child cancellation.",
         "x-mint": {
           "mcp": {
             "enabled": true,
@@ -2495,7 +2635,7 @@
             }
           },
           "409": {
-            "description": "One or more explicitly requested jobs are not in a cancellable state.",
+            "description": "One or more explicitly requested jobs are not in a cancellable state (rendering, ended, or a job below it has started); nothing was cancelled.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2562,6 +2702,16 @@
               }
             }
           },
+          "403": {
+            "description": "Forbidden - the API token lacks the create ability, or the team's workers cannot run the join (errorCode ACTIONS_UNAVAILABLE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Template not found - a nested job references a template ID that does not exist",
             "content": {
@@ -2612,8 +2762,28 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid job id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized - invalid or missing API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden - the API token lacks the read ability, or Nexrender is not licensed",
             "content": {
               "application/json": {
                 "schema": {
@@ -2750,7 +2920,7 @@
     "/jobs/{id}/cancel": {
       "patch": {
         "summary": "Cancel job",
-        "description": "Cancel a single job by ID. The requested job must be in a cancellable state. Related parent, child, or sibling jobs discovered through nesting are cancelled on a best-effort basis and included in the response, including sibling cascades from child cancellation.",
+        "description": "Cancel a single job by ID. The requested job must be in a cancellable state. A job is cancellable while it is queued, or while it is new and waits for child jobs and no job below it, at any level, has started. Related parent, child, or sibling jobs discovered through nesting are cancelled on a best-effort basis and included in the response, including sibling cascades from child cancellation.",
         "x-mint": {
           "mcp": {
             "enabled": true,
@@ -2822,7 +2992,7 @@
             }
           },
           "409": {
-            "description": "The requested job is not in a cancellable state.",
+            "description": "The requested job is not in a cancellable state (rendering, ended, or a job below it has started).",
             "content": {
               "application/json": {
                 "schema": {
@@ -2882,7 +3052,7 @@
             }
           },
           "400": {
-            "description": "Invalid request - malformed font file or missing required fields",
+            "description": "Invalid request - missing font file, a file that is not a readable TTF font, a file over the 40MiB size limit, invalid fields, or a font with this name already exists in the team",
             "content": {
               "application/json": {
                 "schema": {
@@ -2901,8 +3071,18 @@
               }
             }
           },
-          "413": {
-            "description": "File too large - font file exceeds 40MiB size limit",
+          "403": {
+            "description": "Forbidden - the API token lacks the create ability, or the team's trial has expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A font with this file name is being added by another request at the same moment; check the team's fonts once it finishes",
             "content": {
               "application/json": {
                 "schema": {
@@ -2984,6 +3164,16 @@
               }
             }
           },
+          "400": {
+            "description": "Invalid font id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized - invalid or missing API token",
             "content": {
@@ -3035,6 +3225,16 @@
           "204": {
             "description": "Font successfully deleted"
           },
+          "400": {
+            "description": "Invalid font id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Unauthorized - invalid or missing API token",
             "content": {
@@ -3054,9 +3254,78 @@
                 }
               }
             }
+          }
+        },
+        "tags": [
+          "Font Management"
+        ],
+        "operationId": "deleteFont"
+      }
+    },
+    "/fonts/uploads": {
+      "post": {
+        "summary": "Get a signed link to upload a font",
+        "description": "First of two calls that upload a font without sending its bytes to the API: returns a signed link to PUT the TTF file to, with the exact request to make, and an upload id. Then call `POST /fonts/uploads/{uploadId}/complete`. The link holds its own short-lived signature; send no API token to it. Uploading the file directly with multipart `POST /fonts` remains available.",
+        "x-mint": {
+          "mcp": {
+            "enabled": true,
+            "name": "create-font-upload-link",
+            "description": "Get a signed link to upload a TTF font file to, then complete the upload to create the font."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "fileName": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "description": "The font's file name, ending in .ttf, without slashes, quotes or control characters. The font keeps it; jobs refer to it."
+                  }
+                },
+                "required": [
+                  "fileName"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Signed upload link created. Nothing is stored until the file is uploaded and the upload completed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FontUploadLink"
+                }
+              }
+            }
           },
-          "409": {
-            "description": "Conflict - font is currently in use by active jobs and cannot be deleted",
+          "400": {
+            "description": "Invalid file name, or a font with this name already exists in the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden - the API token lacks the create ability, or the team's trial has expired",
             "content": {
               "application/json": {
                 "schema": {
@@ -3069,7 +3338,113 @@
         "tags": [
           "Font Management"
         ],
-        "operationId": "deleteFont"
+        "operationId": "createFontUploadLink"
+      }
+    },
+    "/fonts/uploads/{uploadId}/complete": {
+      "post": {
+        "summary": "Create a font from an uploaded file",
+        "description": "Second of two calls: creates the font from the file PUT to the link that `POST /fonts/uploads` returned, with the same checks and result as multipart `POST /fonts`, and removes the uploaded file from the upload area.",
+        "x-mint": {
+          "mcp": {
+            "enabled": true,
+            "name": "complete-font-upload",
+            "description": "Create a font from the file uploaded to a signed font upload link."
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "uploadId",
+            "required": true,
+            "description": "The uploadId that `POST /fonts/uploads` returned",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "familyName": {
+                    "type": "string",
+                    "maxLength": 255,
+                    "description": "Optional font family name override (auto-detected if not provided)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Font successfully uploaded and processed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Font"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid upload id or fields, a file that is not a readable font, a file over the 40MiB size limit, or a font with this name already exists in the team",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A font with this file name is being added by another request at the same moment; check the team's fonts once it finishes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing API token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden - the API token lacks the create ability, or the team's trial has expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No file has been uploaded for this upload id: PUT the file to the upload link first. An expired link needs a new one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Font Management"
+        ],
+        "operationId": "completeFontUpload"
       }
     },
     "/team": {
@@ -3183,7 +3558,7 @@
         },
         "responses": {
           "201": {
-            "description": "Secret successfully created"
+            "description": "Secret successfully created (no response body)"
           },
           "400": {
             "description": "Invalid request - missing required fields or invalid secret data",
@@ -3206,7 +3581,7 @@
             }
           },
           "409": {
-            "description": "Conflict - secret with this name already exists",
+            "description": "Conflict - secret with this name already exists (errorCode SECRET_ALREADY_EXISTS); delete it first to replace its value",
             "content": {
               "application/json": {
                 "schema": {
@@ -3363,7 +3738,7 @@
             }
           },
           "403": {
-            "description": "Forbidden - license is not valid",
+            "description": "Forbidden - license is not valid, the API token lacks the create ability, or a retry with an existing batchId comes from a token without the read ability",
             "content": {
               "application/json": {
                 "schema": {
