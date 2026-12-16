@@ -173,6 +173,7 @@ Fonts and encrypted secrets are along for the ride too:
 
 ```bash
 nexrender font upload Inter-Bold.ttf
+nexrender font upload Brand-Medium.otf
 nexrender secret set MAPBOX_TOKEN
 ```
 

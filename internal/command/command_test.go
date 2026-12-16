@@ -827,3 +827,44 @@ func TestJobJoinPrintsAStatusForEveryChild(t *testing.T) {
 		t.Fatalf("nested child = %s", out.String())
 	}
 }
+
+func TestFontUploadPreservesNameAndType(t *testing.T) {
+	for name, contentType := range map[string]string{"Brand.ttf": "font/ttf", "Médium.OTF": "font/otf"} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				file, header, err := r.FormFile("font")
+				if err != nil {
+					t.Error(err)
+					w.WriteHeader(400)
+					return
+				}
+				defer file.Close()
+				data, err := io.ReadAll(file)
+				if err != nil || string(data) != "bytes" || header.Filename != name || header.Header.Get("Content-Type") != contentType || r.URL.Path != "/api/v2/fonts" {
+					t.Errorf("wrong font upload %v, %v", header, err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusCreated)
+				json.NewEncoder(w).Encode(map[string]string{"fileName": name, "format": contentType[5:]})
+			}))
+			defer server.Close()
+			file := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(file, []byte("bytes"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			state, out, stderr := testState(t, server.URL+"/api/v2", strings.NewReader(""))
+			if code := Execute(context.Background(), state, []string{"--json", "font", "upload", file}); code != 0 || !strings.Contains(out.String(), name) || !strings.Contains(out.String(), `"format"`) {
+				t.Fatalf("exit %d %s %s", code, out, stderr)
+			}
+		})
+	}
+}
+
+func TestFontUploadRejectsCollectionsAndWebFonts(t *testing.T) {
+	for _, name := range []string{"collection.ttc", "web.woff", "web.woff2"} {
+		state, _, _ := testState(t, "http://127.0.0.1/api/v2", strings.NewReader(""))
+		if err := newFontUploadCommand(state).RunE(nil, []string{name}); err == nil || !strings.Contains(err.Error(), ".otf") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

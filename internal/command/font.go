@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,17 +78,18 @@ func newFontShowCommand(state *State) *cobra.Command {
 func newFontUploadCommand(state *State) *cobra.Command {
 	var familyName string
 	cmd := &cobra.Command{
-		Use: "upload <file.ttf>", Short: "Upload a TrueType font", Args: cobra.ExactArgs(1),
+		Use: "upload <file.ttf|file.otf>", Short: "Upload a single-face TrueType or OpenType font", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.ToLower(filepath.Ext(args[0])) != ".ttf" {
-				return clierr.Validation("font must be a .ttf file", "Convert or select a TrueType font before uploading.")
+			ext := strings.ToLower(filepath.Ext(args[0]))
+			if ext != ".ttf" && ext != ".otf" {
+				return clierr.Validation("font must be a .ttf or .otf file", "Choose a single-face TrueType or OpenType font.")
 			}
 			fileInfo, err := os.Stat(args[0])
 			if err != nil {
 				return clierr.Wrap("input_error", "could not inspect font file", clierr.ExitUsage, err)
 			}
 			if fileInfo.Size() > 40*1024*1024 {
-				return clierr.Validation("font exceeds the 40 MiB upload limit", "Choose a smaller TrueType font file.")
+				return clierr.Validation("font exceeds the 40 MiB upload limit", "Choose a smaller font file.")
 			}
 			file, err := os.Open(args[0])
 			if err != nil {
@@ -95,7 +98,12 @@ func newFontUploadCommand(state *State) *cobra.Command {
 			defer file.Close()
 			var body bytes.Buffer
 			writer := multipart.NewWriter(&body)
-			part, err := writer.CreateFormFile("font", filepath.Base(args[0]))
+			header := make(textproto.MIMEHeader)
+			header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{
+				"name": "font", "filename": filepath.Base(args[0]),
+			}))
+			header.Set("Content-Type", "font/"+ext[1:])
+			part, err := writer.CreatePart(header)
 			if err != nil {
 				return err
 			}

@@ -43,7 +43,12 @@
           },
           "fileName": {
             "type": "string",
-            "description": "Original font file name as uploaded (supports TTF only). This is the file name referenced in pushed jobs."
+            "description": "Original font file name as uploaded (single-face TTF or OTF). This is the file name referenced in pushed jobs."
+          },
+          "format": {
+            "type": "string",
+            "enum": ["ttf", "otf"],
+            "description": "Font format verified at upload. Collections and web fonts are unsupported."
           },
           "createdAt": {
             "type": "string",
@@ -567,7 +572,7 @@
               "type": "string"
             },
             "default": [],
-            "description": "List of font file names to include in the render environment"
+            "description": "Exact uploaded file names. Stored templates can match internal PostScript or family and style names automatically. With template.src, list the required team fonts here or bundle them with the template."
           },
           "assets": {
             "type": "array",
@@ -3016,7 +3021,7 @@
           "mcp": {
             "enabled": true,
             "name": "upload-font",
-            "description": "Upload a new font file (TTF only) to make it available for rendering jobs."
+            "description": "Upload a new font file (single-face TTF or OTF) to make it available for rendering jobs."
           }
         },
         "requestBody": {
@@ -3033,7 +3038,7 @@
                   "font": {
                     "type": "string",
                     "format": "binary",
-                    "description": "Font file to upload (supports TTF only)"
+                    "description": "Font file to upload (single-face TTF or OTF)"
                   }
                 }
               }
@@ -3052,7 +3057,7 @@
             }
           },
           "400": {
-            "description": "Invalid request - missing font file, a file that is not a readable TTF font, a file over the 40MiB size limit, invalid fields, or a font with this name already exists in the team",
+            "description": "Invalid request - missing font file, a file that is not a readable TTF or OTF font with a matching extension, a file over the 40MiB size limit, invalid fields, or a font with this name already exists in the team",
             "content": {
               "application/json": {
                 "schema": {
@@ -3265,12 +3270,12 @@
     "/fonts/uploads": {
       "post": {
         "summary": "Get a signed link to upload a font",
-        "description": "First of two calls that upload a font without sending its bytes to the API: returns a signed link to PUT the TTF file to, with the exact request to make, and an upload id. Then call `POST /fonts/uploads/{uploadId}/complete`. The link holds its own short-lived signature; send no API token to it. Uploading the file directly with multipart `POST /fonts` remains available.",
+        "description": "First of two calls that upload a font without sending its bytes to the API: returns a signed link to PUT the TTF or OTF file to, with the exact request to make, and an upload id. Then call `POST /fonts/uploads/{uploadId}/complete`. The link holds its own short-lived signature; send no API token to it. Uploading the file directly with multipart `POST /fonts` remains available.",
         "x-mint": {
           "mcp": {
             "enabled": true,
             "name": "create-font-upload-link",
-            "description": "Get a signed link to upload a TTF font file to, then complete the upload to create the font."
+            "description": "Get a signed link to upload a TTF or OTF font file to, then complete the upload to create the font."
           }
         },
         "requestBody": {
@@ -3283,7 +3288,7 @@
                   "fileName": {
                     "type": "string",
                     "maxLength": 255,
-                    "description": "The font's file name, ending in .ttf, without slashes, quotes or control characters. The font keeps it; jobs refer to it."
+                    "description": "The font's file name, ending in .ttf or .otf, without slashes, quotes or control characters. The font keeps it; jobs refer to it."
                   }
                 },
                 "required": [

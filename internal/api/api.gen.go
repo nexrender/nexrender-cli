@@ -51,6 +51,12 @@ const (
 	BatchStatusResponseStatusProcessing BatchStatusResponseStatus = "processing"
 )
 
+// Defines values for FontFormat.
+const (
+	Otf FontFormat = "otf"
+	Ttf FontFormat = "ttf"
+)
+
 // Defines values for FontUploadLinkUploadInfoMethod.
 const (
 	FontUploadLinkUploadInfoMethodPUT FontUploadLinkUploadInfoMethod = "PUT"
@@ -391,8 +397,11 @@ type Font struct {
 	// FamilyName Font family name (e.g., "Arial", "Helvetica Neue") extracted from font metadata (or custom)
 	FamilyName *string `json:"familyName,omitempty"`
 
-	// FileName Original font file name as uploaded (supports TTF only). This is the file name referenced in pushed jobs.
+	// FileName Original font file name as uploaded (single-face TTF or OTF). This is the file name referenced in pushed jobs.
 	FileName *string `json:"fileName,omitempty"`
+
+	// Format Font format verified at upload. Collections and web fonts are unsupported.
+	Format *FontFormat `json:"format,omitempty"`
 
 	// Id Unique font identifier
 	Id *string `json:"id,omitempty"`
@@ -400,6 +409,9 @@ type Font struct {
 	// StyleName Font style name (e.g., "Bold") extracted from font metadata; Regular when the font names none
 	StyleName *string `json:"styleName,omitempty"`
 }
+
+// FontFormat Font format verified at upload. Collections and web fonts are unsupported.
+type FontFormat string
 
 // FontUploadLink A signed link to upload one font file to, and the id that completes the upload
 type FontUploadLink struct {
@@ -616,7 +628,7 @@ type JobCreation struct {
 	// Assets Collection of media assets (images, videos, audio, scripts, text) or nested job assets (type: 'job') to use in the render. Nested job assets render as child jobs first, with output injected into the parent composition. For supported NX layer functions, `params.layerName` can be a string or an array of strings; array values are expanded in place while preserving asset order.
 	Assets *[]JobCreation_Assets_Item `json:"assets,omitempty"`
 
-	// Fonts List of font file names to include in the render environment
+	// Fonts Exact uploaded file names. Stored templates can match internal PostScript or family and style names automatically. With template.src, list the required team fonts here or bundle them with the template.
 	Fonts *[]string `json:"fonts,omitempty"`
 
 	// Preview Generate a low-quality preview render instead of full quality output
@@ -1171,13 +1183,13 @@ type UploadFontMultipartBody struct {
 	// FamilyName Optional font family name override (auto-detected if not provided)
 	FamilyName *string `json:"familyName,omitempty"`
 
-	// Font Font file to upload (supports TTF only)
+	// Font Font file to upload (single-face TTF or OTF)
 	Font *openapi_types.File `json:"font,omitempty"`
 }
 
 // CreateFontUploadLinkJSONBody defines parameters for CreateFontUploadLink.
 type CreateFontUploadLinkJSONBody struct {
-	// FileName The font's file name, ending in .ttf, without slashes, quotes or control characters. The font keeps it; jobs refer to it.
+	// FileName The font's file name, ending in .ttf or .otf, without slashes, quotes or control characters. The font keeps it; jobs refer to it.
 	FileName string `json:"fileName"`
 }
 
