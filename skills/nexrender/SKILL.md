@@ -1,6 +1,6 @@
 ---
 name: nexrender
-description: Operate Nexrender Cloud from the terminal. Use for submitting, inspecting, waiting for, cancelling, or diagnosing render jobs; uploading and inspecting templates; managing batches, fonts, or secrets; exporting Lottie animations; building Nexrender job payloads; and calling the Nexrender API directly when the CLI lacks something.
+description: Operate Nexrender Cloud from the terminal. Use for submitting, inspecting, waiting for, cancelling, or diagnosing render jobs; uploading and inspecting templates; managing batches, fonts, or secrets; writing and migrating After Effects and Lottie scripts; exporting Lottie animations; building Nexrender job payloads; and calling the Nexrender API directly when the CLI lacks something.
 ---
 
 # Nexrender Cloud CLI
@@ -30,6 +30,7 @@ Use `job submit --dry-run` to check a payload before a paid render. It only vali
 
 ## Core workflows
 
+- For [script assets or embedded Lottie formulas](references/operations.md#script-assets), use `nexrender scripting capabilities --backend ae --json` or `--backend lottie`. Formulas in Lottie templates need scripting access but no script asset. Optionally inspect a separate JavaScript file with `nexrender scripting check --file script.js --json`.
 - Submit a job: `nexrender job submit --file job.json --json`
 - Validate only: `nexrender job submit --file job.json --dry-run --json`
 - Follow a job: `nexrender job wait <id> --json`

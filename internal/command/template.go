@@ -16,6 +16,7 @@ import (
 	"github.com/nexrender/nexrender-cli/internal/api"
 	"github.com/nexrender/nexrender-cli/internal/client"
 	"github.com/nexrender/nexrender-cli/internal/clierr"
+	"github.com/nexrender/nexrender-cli/internal/diagnostics"
 	"github.com/spf13/cobra"
 )
 
@@ -387,7 +388,11 @@ func waitForTemplate(ctx context.Context, state *State, apiClient *client.API, i
 		case "uploaded":
 			return template, nil
 		case "error":
-			return api.TemplateV3{}, &clierr.Error{Code: "template_processing_failed", Message: "template processing failed", Details: map[string]any{"template": template}, ExitCode: clierr.ExitConflict}
+			return api.TemplateV3{}, &clierr.Error{
+				Code: "template_processing_failed", Message: "template processing failed",
+				Hint: diagnostics.LottieExpressionHint(template.Error), Details: map[string]any{"template": template},
+				ExitCode: clierr.ExitConflict,
+			}
 		}
 		select {
 		case <-ctx.Done():

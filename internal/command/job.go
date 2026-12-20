@@ -36,7 +36,7 @@ func newJobCommand(state *State) *cobra.Command {
 func newJobCancelManyCommand(state *State) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use: "cancel-many <id> [id...]", Short: "Cancel several queued or pending jobs", Args: cobra.MinimumNArgs(1),
+		Use: "cancel-many <id> [id...]", Short: "Cancel several jobs, including running isolated script jobs", Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := state.Confirm(fmt.Sprintf("Cancel %d jobs?", len(args)), yes); err != nil {
 				return err
@@ -75,6 +75,9 @@ func newJobJoinCommand(state *State) *cobra.Command {
 			}
 			if len(payload.Assets) == 0 {
 				return clierr.Validation("join payload requires at least one asset", "Add ordered video or job assets.")
+			}
+			if err := validate.ScriptDigests(data); err != nil {
+				return err
 			}
 			if dryRun {
 				return state.Printer(state.Out).Success(payload, "Join payload passed local checks; no job was created", func(w io.Writer) error { return printJSON(w, payload) })
@@ -400,7 +403,7 @@ func newJobDiagnoseCommand(state *State) *cobra.Command {
 func newJobCancelCommand(state *State) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use: "cancel <id>", Short: "Cancel a queued or pending job", Args: cobra.ExactArgs(1),
+		Use: "cancel <id>", Short: "Cancel a job, including a running isolated script job", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := state.Confirm("Cancel job "+args[0]+"?", yes); err != nil {
 				return err
@@ -423,7 +426,7 @@ func newJobCancelCommand(state *State) *cobra.Command {
 	return cmd
 }
 
-func readInputFile(stdin io.Reader, path string) ([]byte, error) {
+func readInput(stdin io.Reader, path string, limit int64) ([]byte, error) {
 	var reader io.Reader
 	if path == "" || path == "-" {
 		reader = stdin
@@ -435,9 +438,20 @@ func readInputFile(stdin io.Reader, path string) ([]byte, error) {
 		defer file.Close()
 		reader = file
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, 10*1024*1024))
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
-		return nil, clierr.Wrap("input_error", "could not read job payload", clierr.ExitUsage, err)
+		return nil, clierr.Wrap("input_error", "could not read input", clierr.ExitUsage, err)
+	}
+	if int64(len(data)) > limit {
+		return nil, clierr.Validation(fmt.Sprintf("input exceeds %d bytes", limit), "Provide a smaller file.")
+	}
+	return data, nil
+}
+
+func readInputFile(stdin io.Reader, path string) ([]byte, error) {
+	data, err := readInput(stdin, path, 10*1024*1024)
+	if err != nil {
+		return nil, err
 	}
 	if len(strings.TrimSpace(string(data))) == 0 {
 		return nil, clierr.Validation("job payload is empty", "Pass a JSON file with --file or pipe JSON to stdin.")

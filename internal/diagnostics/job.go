@@ -28,6 +28,15 @@ type Report struct {
 	Findings     []Finding                 `json:"findings"`
 }
 
+// LottieExpressionHint applies to processing errors as well as render failures.
+// A team with scripting disabled may have no attempt receipt.
+func LottieExpressionHint(reason *string) string {
+	if strings.TrimSpace(stringValue(reason)) == "LOTTIE_EMBEDDED_EXPRESSION" {
+		return "Check nexrender scripting capabilities --backend lottie. Bake unsupported expressions and formulas in unselected animations to keyframes. With scripting disabled, bake all formulas."
+	}
+	return ""
+}
+
 func Job(ctx context.Context, apiClient *client.API, id string) (Report, error) {
 	response, err := apiClient.V2.GetJobWithResponse(ctx, id)
 	if err != nil {
@@ -52,7 +61,11 @@ func Job(ctx context.Context, apiClient *client.API, id string) (Report, error) 
 		if report.Job.Stats != nil && report.Job.Stats.Error != nil && strings.TrimSpace(*report.Job.Stats.Error) != "" {
 			message = strings.TrimSpace(*report.Job.Stats.Error)
 		}
-		report.Findings = append(report.Findings, Finding{Severity: "error", Code: "job_failed", Message: message, Hint: "Inspect the logs and payload before submitting another paid render."})
+		hint := LottieExpressionHint(&message)
+		if hint == "" {
+			hint = "Inspect the logs and payload before submitting another paid render."
+		}
+		report.Findings = append(report.Findings, Finding{Severity: "error", Code: "job_failed", Message: message, Hint: hint})
 	}
 	if status == "manually_cancelled" {
 		report.Findings = append(report.Findings, Finding{Severity: "info", Code: "job_cancelled", Message: "The job was cancelled manually."})
@@ -92,7 +105,11 @@ func loadTemplateContext(ctx context.Context, apiClient *client.API, id string, 
 	report.Template = response.JSON200
 	status := string(response.JSON200.Status)
 	if status != "uploaded" {
-		report.Findings = append(report.Findings, Finding{Severity: "warning", Code: "template_not_ready", Message: "Template status is " + status + ".", Hint: "Wait for an uploaded status or inspect the template processing error."})
+		hint := LottieExpressionHint(response.JSON200.Error)
+		if hint == "" {
+			hint = "Wait for an uploaded status or inspect the template processing error."
+		}
+		report.Findings = append(report.Findings, Finding{Severity: "warning", Code: "template_not_ready", Message: "Template status is " + status + ".", Hint: hint})
 	}
 	limit := 1000
 	offset := 0

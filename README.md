@@ -122,6 +122,72 @@ nexrender job submit --file job.json --wait --jq '.data | {id, status, outputUrl
 
 `--wait` returns when the job reaches `finished`, `error`, or `manually_cancelled`, and exits with `0` in all three cases. Check `status` before you use `outputUrl`, and run `nexrender job diagnose JOB_ID` when it is `error`. The docs list every [asset type](https://www.nexrender.com/docs/cloud/jobs/rendering_basics) and [render setting](https://www.nexrender.com/docs/cloud/jobs/rendering_settings).
 
+## Script an After Effects or Lottie render
+
+Use a [script asset](https://www.nexrender.com/docs/cloud/scripting/overview) in the usual `assets` array. This example replaces a static text layer named `Title` on either renderer with isolated scripting enabled.
+
+```json
+{
+  "type": "script",
+  "src": "data:text/javascript,nx.text.set(nx.project.root.layer('Title'), nx.params.get('headline'))",
+  "parameters": [{ "key": "headline", "value": "Summer sale" }]
+}
+```
+
+You can also put a public HTTPS URL in `src`. Add `digest` only if you want to pin specific bytes. It takes the SHA-256 digest as 64 hexadecimal characters.
+
+```bash
+nexrender scripting capabilities --backend ae --json
+nexrender scripting capabilities --backend lottie --json
+nexrender scripting check --file promo.js --json
+nexrender job submit --file job.json --dry-run --jq '.ok'
+nexrender job show JOB_ID --jq '.data.scripting.attempts[-1]'
+```
+
+Check each renderer independently. A team using legacy After Effects can also have isolated Lottie scripting. Use `settings.engine: "lottie"` for a linked Lottie template, and choose video or image output. An uploaded template ID identifies its renderer.
+
+`scripting check` is optional and local. It accepts a file or stdin, computes `.data.digest` from the exact bytes and flags potential migration work. It only inspects text, including comments. Dry-run checks the job payload and digest format, and compares any supplied digest to inline source bytes. Neither runs the script or downloads a file. The worker checks the actual bytes and the selected targets. Isolated scripts can use promises and top-level `await`. Renderer operations run in order. See the [migration guide](https://www.nexrender.com/docs/cloud/scripting/migration) for existing JSX files.
+
+For [layer edits](https://www.nexrender.com/docs/cloud/scripting/portable#edit-the-layer-order), keyframes and other [portable operations](https://www.nexrender.com/docs/cloud/scripting/reference), check `nx.capabilities.supports` against the actual composition or layer. Attach [expressions](https://www.nexrender.com/docs/cloud/scripting/expressions) after completing those edits.
+
+To [add media layers](https://www.nexrender.com/docs/cloud/scripting/portable#add-media-layers), check `layer.addImage` on the composition before loading the image. Use `nx.layer.addImage(comp, {name: "Logo", source: nx.assets.image(url)})` on After Effects or Lottie. Check `layer.addVideo` and `layer.addAudio` separately for After Effects. Only load optional media when the renderer supports the operation.
+
+To [draw and parent a shape](https://www.nexrender.com/docs/cloud/scripting/portable#create-and-parent-a-shape), check `layer.addShape` on the composition and `layer.setParent` on the child. Parenting preserves local transforms, so the child may move. Use `nx.text.info(title)` to [inspect static text](https://www.nexrender.com/docs/cloud/scripting/portable#inspect-a-text-layer) and treat missing layout metrics as unknown.
+
+To [recolor and blend solids](https://www.nexrender.com/docs/cloud/scripting/portable#change-a-solid-color-and-blend-mode), probe `solid.color.set` on the actual layer. A shared After Effects solid source is read-only. Read `limits.modes` from a successful `nx.capabilities.describe("layer.blendingMode.set", layer)` and pass an exact name such as `"softLight"`.
+
+Use `nx.property.list(layer)` to [discover numeric properties](https://www.nexrender.com/docs/cloud/scripting/portable#discover-numeric-properties) and `nx.property.info(layer, path)` to inspect one of them. Check each operation on the selected layer and path before editing. `nx.property.valueAt` samples animation without replacing it. The [caption example](https://www.nexrender.com/docs/cloud/scripting/portable#change-a-caption-at-a-frame) uses `nx.keys.text.replace` to change the title at frame 15 while preserving its style.
+
+To [animate a stroke width](https://www.nexrender.com/docs/cloud/scripting/portable#animate-a-numeric-property), check `property.keys.list` and `property.keys.replace` against the layer and target. Inspect the old track before overwriting it. The CLI reports `nx.property.keys.valueAt` as `property.valueAt` because both sample the same property. Migrating [AE numeric keyframes](https://www.nexrender.com/docs/cloud/scripting/migration#animate-a-numeric-ae-property) requires whole-frame times in seconds. Use `frame * comp.frameDuration` at NTSC rates.
+
+Use [layer geometry](https://www.nexrender.com/docs/cloud/scripting/portable#find-the-center-of-a-layer) to measure a 2D layer in source pixels and convert points to composition space at a frame. Existing AE scripts can [edit Source Text keys](https://www.nexrender.com/docs/cloud/scripting/migration#edit-source-text-keys) using seconds and one-based indices.
+
+Use `nx.comp.info(comp)` and `nx.layer.info(layer)` to [inspect render settings](https://www.nexrender.com/docs/cloud/scripting/portable#inspect-render-settings). Matte flags and time stretch are optional. For AE `frameBlending` or `motionBlur` reads, a local scan can suggest both composition and layer capabilities. These switches are separate.
+
+For animation, check [expression fidelity](https://www.nexrender.com/docs/cloud/scripting/expressions#check-expression-fidelity) in the script. Lottie samples supported operations, including deterministic approximations of random and wiggle. A script digest covers only that script.
+
+### Render a Lottie template with embedded expressions
+
+[Embedded formulas](https://www.nexrender.com/docs/cloud/scripting/expressions#embedded-lottie-expressions) need Lottie and scripting access. No script asset or execution flag is needed. With scripting disabled, Lottie animations without formulas or scripts still work. For a linked input, save this as `badge-job.json` and replace the example URL.
+
+```json
+{
+  "template": { "src": "https://assets.example.com/badge.json" },
+  "settings": { "engine": "lottie", "type": "video", "quality": "draft" }
+}
+```
+
+```bash
+nexrender scripting capabilities --backend lottie --jq '.data.enabled'
+nexrender job submit --file badge-job.json --dry-run --jq '.ok'
+```
+
+The dry run checks the payload locally. During processing, the worker checks the input, samples eligible formulas in isolation and sends ordinary animation values to the renderer. The same rules apply to both render routes and to `template upload`. Use `template.id` for a stored animation and omit `settings.engine`.
+
+Supported formulas can control transforms, Source Text, shape properties, masks and selected effect parameters. See the [stroke animation example](https://www.nexrender.com/docs/cloud/scripting/expressions#animate-a-stroke-in-the-lottie-file).
+
+In an archive, only the selected animation and its reachable precompositions can contain supported formulas. During upload, the first animation supplies the thumbnail. Use `template.composition` to select the animation to render. Bake formulas in all other animations into keyframes. For `LOTTIE_EMBEDDED_EXPRESSION`, run `nexrender job diagnose JOB_ID` and check scripting access and formula support. Inspect `.data.stats.error` on `job show --json` even if `scripting.attempts` is absent. A successful isolated inspection without script assets reports zero operations even when it samples formulas. HTTP 503 with `SCRIPTING_UNAVAILABLE` means no qualified worker pool is available, even for an animation without formulas.
+
 ## Put Nexrender to work
 
 See what is rendering:
@@ -238,6 +304,8 @@ With `--json` or `--jq`, a failure prints `{"ok": false, "error": {"code": "..."
 | `7` | Server error, or an API response the CLI does not map to another code |
 | `8` | Timed out, while waiting or on the API side |
 | `9` | Validation failed, in the local checks or by the API |
+
+When an authenticated team's scripting permission is off, the API returns HTTP 403 with `SCRIPTING_DISABLED`. The CLI reports `scripting_disabled` with exit 9. Check the team's settings before submitting another job.
 
 ## Help
 

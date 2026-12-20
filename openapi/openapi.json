@@ -115,6 +115,70 @@
           "maxSizeBytes"
         ]
       },
+      "ScriptAsset": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Scripts run in asset order. Use the same input for After Effects and Lottie. Team scripting permission is required. After Effects uses the team’s selected engine. Lottie always runs scripts in isolation. Each isolated render supports up to 16 scripts. The server selects the runtime and never switches engines on failure.",
+        "required": ["type", "src"],
+        "properties": {
+          "type": { "type": "string", "enum": ["script"] },
+          "src": { "type": "string", "description": "JavaScript source. Isolated scripts accept public HTTPS URLs or data:text/javascript, UTF-8 source, optionally base64 encoded. Limits are 256 KiB per script and 1 MiB per render." },
+          "digest": {
+            "type": "string",
+            "pattern": "^[A-Fa-f0-9]{64}$",
+            "description": "Optional SHA-256 digest of the exact source bytes in hexadecimal. Uppercase and lowercase are accepted. A mismatch fails the job. Without a digest, an isolated render pins the first successful download for retries."
+          },
+          "parameters": {
+            "type": "array",
+            "description": "Parameters made available to this script. Isolated scripts accept up to 1024 literal JSON parameters, 64 KiB in total and depth 16. Secret references and function parameters are unavailable in isolation.",
+            "items": {
+              "type": "object",
+              "required": ["key", "value"],
+              "properties": {
+                "key": { "type": "string", "description": "A unique name in this script. In isolation, use up to 128 letters, digits, periods, underscores or hyphens." },
+                "type": { "type": "string", "description": "When provided for an isolated script, must match the JSON type of the value." },
+                "value": { "description": "A literal parameter value such as a headline or a public image URL." }
+              }
+            }
+          },
+          "keyword": { "type": "string", "default": "NX", "description": "Optional parameter object name." },
+          "extension": { "type": "string", "description": "Optional source extension. Isolated scripts support js and jsx." },
+          "sandbox": { "description": "Legacy After Effects sandbox options. Ignored for isolated scripts." }
+        }
+      },
+      "ScriptReceipts": {
+        "type": "object",
+        "readOnly": true,
+        "description": "Server-selected engine and bounded worker diagnostics for recent attempts. Lottie jobs with permission to evaluate embedded formulas can report inspection even with no script assets and zero operations. The attempt identifier cannot authorize an update.",
+        "required": ["attempts"],
+        "properties": {
+          "attempts": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "properties": {
+                "attemptId": { "type": "string", "format": "uuid" },
+                "mode": { "type": "string", "enum": ["isolated", "legacy"] },
+                "profile": { "type": "string", "enum": ["nx/1", "ae/1", "mixed", "auto", "legacy"] },
+                "backend": { "type": "string", "enum": ["ae", "lottie"] },
+                "route": { "type": "string", "enum": ["aftereffects", "actions", "lottie-fallback"] },
+                "policyRevision": { "type": "integer" },
+                "status": { "type": "string", "enum": ["claimed", "interrupted", "finished", "error"] },
+                "workerBuild": { "type": "string" },
+                "rendererBuild": { "type": "string" },
+                "operations": { "type": "integer", "minimum": 0, "maximum": 1000 },
+                "durationMs": { "type": "number" },
+                "startupMs": { "type": "number" },
+                "rpcP95Ms": { "type": "number" },
+                "logs": { "type": "array", "items": { "type": "string" } },
+                "warnings": { "type": "array", "items": { "type": "object", "properties": { "code": { "type": "string" } } } },
+                "errorCode": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
       "JobAsset": {
         "type": "object",
         "description": "Asset to be used in job rendering, containing source information and target layer details. For function assets, provide the function identifier in `name` and arguments in `params`.",
@@ -125,7 +189,8 @@
           },
           "type": {
             "type": "string",
-            "description": "Asset type (e.g., image, video, audio, text, data, script, job)"
+            "not": { "enum": ["program", "script", "job"] },
+            "description": "Ordinary media, data, text or function asset."
           },
           "layerName": {
             "type": "string",
@@ -216,8 +281,8 @@
           "assets": {
             "type": "array",
             "items": {
-              "oneOf": [{ "$ref": "#/components/schemas/JobAsset" }, { "$ref": "#/components/schemas/JobAssetNested" }],
-              "discriminator": { "propertyName": "type", "mapping": { "job": "#/components/schemas/JobAssetNested" } }
+              "oneOf": [{ "$ref": "#/components/schemas/JobAsset" }, { "$ref": "#/components/schemas/ScriptAsset" }, { "$ref": "#/components/schemas/JobAssetNested" }],
+              "discriminator": { "propertyName": "type", "mapping": { "job": "#/components/schemas/JobAssetNested", "script": "#/components/schemas/ScriptAsset" } }
             },
             "description": "Assets to inject into the child job, nested job assets included"
           },
@@ -315,7 +380,7 @@
           "assets": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/JobAsset"
+              "oneOf": [{ "$ref": "#/components/schemas/JobAsset" }, { "$ref": "#/components/schemas/ScriptAsset" }]
             },
             "description": "Assets to inject into the child job"
           },
@@ -468,7 +533,7 @@
           },
           "outputUrl": {
             "type": "string",
-            "description": "URL where the rendered output will be available"
+            "description": "Anticipated output URL. Isolated scripting jobs publish their URL on completion. Read the finished job for the final URL."
           },
           "children": {
             "type": "array",
@@ -483,7 +548,7 @@
             "description": "List of fonts referenced in template but not found in team's font library"
           }
         },
-        "required": ["id", "status", "outputUrl"]
+        "required": ["id", "status"]
       },
       "JobWebhook": {
         "type": "object",
@@ -526,7 +591,7 @@
       },
       "JobTemplate": {
         "type": "object",
-        "description": "Template configuration defining the After Effects project and composition to render. Provide exactly one of `id` (an uploaded template) or `src` (a template URL); sending both, or neither, is rejected.",
+        "description": "Choose an After Effects project or Lottie animation. Provide exactly one of `id` (an uploaded template) or `src` (a template URL). A linked Lottie animation requires `settings.engine` set to `lottie`.",
         "properties": {
           "id": {
             "type": "string",
@@ -535,15 +600,15 @@
           },
           "src": {
             "type": "string",
-            "description": "Use instead of `id`. Public HTTP(S), native s3:/gs:, inline data:, or a file: URL inside the current job work directory for an After Effects template (.aep, .mogrt, or .zip file). The worker rejects paths and symlinks escaping that directory and non-public network destinations. Requires `name`."
+            "description": "Use instead of `id`. For Lottie, supply a public HTTP(S) URL to a .json, .zip or .lottie file. For After Effects, supply a .aep, .mogrt or .zip file via HTTP(S), native s3:/gs:, inline data: or a file: URL inside the current job work directory. The worker rejects paths and symlinks escaping that directory and non-public network destinations."
           },
           "name": {
             "type": "string",
-            "description": "Project file name. Required with `src`: for a .zip, the path of the .aep inside the archive (for example `project/main.aep`); otherwise the file name of the .aep or .mogrt. With `id`, it defaults to the name detected when the template was uploaded."
+            "description": "Required only for linked After Effects projects. Use the .aep or .mogrt filename, or the path to the .aep inside a .zip archive, for example `project/main.aep`. An uploaded template defaults to the detected filename. Lottie ignores this field."
           },
           "composition": {
             "type": "string",
-            "description": "Name of the specific composition within the template to render (optional for .mogrt)",
+            "description": "For After Effects, the composition to render. Optional for .mogrt files. For Lottie, supply the animation name when an archive contains more than one animation and has no unambiguous default.",
             "nullable": true
           }
         },
@@ -574,11 +639,13 @@
             "items": {
               "oneOf": [
                 { "$ref": "#/components/schemas/JobAsset" },
+                { "$ref": "#/components/schemas/ScriptAsset" },
                 { "$ref": "#/components/schemas/JobAssetNested" }
               ],
               "discriminator": {
                 "propertyName": "type",
                 "mapping": {
+                  "script": "#/components/schemas/ScriptAsset",
                   "job": "#/components/schemas/JobAssetNested"
                 }
               }
@@ -627,7 +694,7 @@
               "engine": {
                 "type": "string",
                 "enum": ["ae2025", "ae2026", "lottie"],
-                "description": "Render engine: an After Effects version (ae2026 when omitted), or lottie to render a Lottie template (.json, .zip or .lottie) on action workers. lottie needs Lottie rendering turned on for the team, takes data, text and image assets and video or image settings, and is required for a Lottie template.src."
+                "description": "Choose an After Effects version (ae2026 by default) or lottie to render a Lottie template (.json, .zip or .lottie). A Lottie template.src requires lottie and team access to Lottie rendering. Lottie accepts data, text, image and script assets with video or image settings. Scripts also require team scripting permission."
               },
               "multiFrame": {
                 "type": "boolean",
@@ -721,6 +788,7 @@
             "type": "string",
             "description": "Current job status (queued, render:dorender, finished, error, etc.). Manually cancelled jobs are normalized to `manually_cancelled` in v2 responses even though they are stored internally as `error`."
           },
+          "scripting": { "$ref": "#/components/schemas/ScriptReceipts" },
           "progress": {
             "type": "number",
             "format": "float",
@@ -1160,9 +1228,10 @@
                   "type": "string",
                   "description": "Initial job status ('queued', or 'pending' for jobs waiting on child jobs); the current status for jobs that already existed in the batch"
                 },
+                "scripting": { "$ref": "#/components/schemas/ScriptReceipts" },
                 "outputUrl": {
                   "type": "string",
-                  "description": "URL where the rendered output will be available"
+                  "description": "Anticipated output URL. Isolated scripting jobs publish their URL on completion. Read the finished job for the final URL."
                 },
                 "children": {
                   "type": "array",
@@ -1256,6 +1325,7 @@
                   "type": "string",
                   "description": "Current job status. Manually cancelled jobs are returned as `manually_cancelled`."
                 },
+                "scripting": { "$ref": "#/components/schemas/ScriptReceipts" },
                 "outputUrl": {
                   "type": "string",
                   "description": "URL to the rendered output (available when finished)"
@@ -2565,7 +2635,7 @@
     "/jobs/cancel": {
       "post": {
         "summary": "Cancel multiple jobs",
-        "description": "Cancel multiple jobs by ID. Each explicitly requested job must be in a cancellable state, or nothing is cancelled. A job is cancellable while it is queued, or while it is new and waits for child jobs and no job below it, at any level, has started. Related parent, child, or sibling jobs discovered through nesting are cancelled on a best-effort basis and included in the response, including sibling cascades from child cancellation.",
+        "description": "Cancel multiple jobs by ID. Each explicitly requested job must be in a cancellable state, or nothing is cancelled. You can cancel queued jobs and parents waiting for children, provided no descendant has finished, failed or started an ordinary or legacy render. An isolated scripting attempt can also be cancelled while running. Cancellation revokes its right to publish a result. The response includes related parents, children and siblings cancelled where possible.",
         "x-mint": {
           "mcp": {
             "enabled": true,
@@ -2635,7 +2705,7 @@
             }
           },
           "409": {
-            "description": "One or more explicitly requested jobs are not in a cancellable state (rendering, ended, or a job below it has started); nothing was cancelled.",
+            "description": "One or more requested jobs have ended, are running outside isolated scripting, or have a descendant that prevents cancellation. No jobs were cancelled.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2920,7 +2990,7 @@
     "/jobs/{id}/cancel": {
       "patch": {
         "summary": "Cancel job",
-        "description": "Cancel a single job by ID. The requested job must be in a cancellable state. A job is cancellable while it is queued, or while it is new and waits for child jobs and no job below it, at any level, has started. Related parent, child, or sibling jobs discovered through nesting are cancelled on a best-effort basis and included in the response, including sibling cascades from child cancellation.",
+        "description": "Cancel a single job by ID. The requested job must be in a cancellable state. You can cancel queued jobs and parents waiting for children, provided no descendant has finished, failed or started an ordinary or legacy render. An isolated scripting attempt can also be cancelled while running. Cancellation revokes its right to publish a result. The response includes related parents, children and siblings cancelled where possible.",
         "x-mint": {
           "mcp": {
             "enabled": true,
@@ -2992,7 +3062,7 @@
             }
           },
           "409": {
-            "description": "The requested job is not in a cancellable state (rendering, ended, or a job below it has started).",
+            "description": "The requested job has ended, is running outside isolated scripting, or has a descendant that prevents cancellation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3447,6 +3517,39 @@
         "operationId": "completeFontUpload"
       }
     },
+    "/scripting/capabilities": {
+      "get": {
+        "operationId": "getScriptingCapabilities",
+        "summary": "Discover scripting features",
+        "description": "Returns available scripting capabilities for this team and renderer. The worker checks renderer and target support at execution. Lottie animations without formulas or script assets can render when scripting is disabled. Embedded formulas require isolated scripting, including during template parsing.",
+        "tags": ["Job Management"],
+        "parameters": [
+          { "in": "query", "name": "backend", "required": true, "schema": { "type": "string", "enum": ["ae", "lottie"] } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scripting availability for the selected renderer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["version", "backend", "enabled", "capabilities"],
+                  "properties": {
+                    "version": { "type": "integer", "enum": [1] },
+                    "backend": { "type": "string", "enum": ["ae", "lottie"] },
+                    "enabled": { "type": "boolean" },
+                    "capabilities": { "type": "array", "items": { "type": "string" } }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Select backend ae or lottie" },
+          "401": { "description": "Invalid API token" },
+          "403": { "description": "The caller needs read access" }
+        }
+      }
+    },
     "/team": {
       "get": {
         "summary": "Get your team",
@@ -3838,7 +3941,7 @@
     "/batches/{id}/cancel": {
       "post": {
         "summary": "Cancel batch jobs",
-        "description": "Attempt to cancel every top-level job belonging to the batch. Batch cancellation is best effort: jobs already cancelled or already in progress are skipped, while related parent, child, or sibling jobs discovered through nesting are cancelled when possible, including sibling cascades from child cancellation.",
+        "description": "Attempt to cancel every top-level job in the batch and related jobs where possible. Running isolated scripting attempts can be cancelled, revoking their right to publish results. Other running jobs, completed jobs and jobs blocked by descendants are skipped.",
         "x-mint": {
           "mcp": {
             "enabled": true,

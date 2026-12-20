@@ -78,6 +78,30 @@ func HTTPError(status int, body []byte, headers http.Header) error {
 	case http.StatusRequestTimeout, http.StatusGatewayTimeout:
 		code, exitCode = "api_timeout", clierr.ExitTimeout
 	}
+	switch payload["errorCode"] {
+	case "LOTTIE_RENDER_DISABLED":
+		if status == http.StatusForbidden {
+			code, exitCode = "lottie_render_disabled", clierr.ExitValidation
+		}
+		hint = "Check your team's Lottie rendering access and worker availability."
+	case "LOTTIE_RENDER_UNAVAILABLE":
+		hint = "Lottie rendering is unavailable on the server. Check service availability before retrying."
+	case "SCRIPTING_DISABLED":
+		if status == http.StatusForbidden {
+			// The API has already authenticated this team. Logging in again
+			// cannot grant its scripting permission.
+			code, exitCode = "scripting_disabled", clierr.ExitValidation
+		}
+		hint = "Check your team's scripting settings and run nexrender scripting capabilities --backend ae or --backend lottie."
+	case "SCRIPT_INTEGRITY":
+		hint = "Check that the exact source bytes match the optional digest. Use nexrender scripting check --file script.js --jq '.data.digest'."
+	case "SCRIPTING_POLICY_CHANGED":
+		hint = "Inspect the job state and team scripting settings before considering another submission."
+	case "INVALID_SCRIPT", "SCRIPTING_UNSUPPORTED":
+		hint = "Check the script source, optional digest, asset order and renderer support."
+	case "SCRIPTING_UNAVAILABLE":
+		hint = "Check scripting capabilities and worker availability. Every Lottie job requires a worker that enforces expression isolation."
+	}
 	details := map[string]any{"status": status}
 	if requestID := headers.Get("X-Request-Id"); requestID != "" {
 		details["requestId"] = requestID
