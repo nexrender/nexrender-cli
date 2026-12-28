@@ -54,6 +54,7 @@ Paths are relative to the base URL.
 
 | Request | Operation ID | CLI equivalent |
 | --- | --- | --- |
+| `GET /scripting/capabilities?backend=ae` or `?backend=lottie` | `getScriptingCapabilities` | `scripting capabilities --backend ae` or `--backend lottie` |
 | `POST /jobs` | `createJob` | `job submit` |
 | `GET /jobs/{id}` | `getJob` | `job show` |
 | `GET /jobs/{id}/logs` | `getJobLogs` | `job logs` |

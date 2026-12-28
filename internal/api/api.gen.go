@@ -51,15 +51,28 @@ const (
 	BatchStatusResponseStatusProcessing BatchStatusResponseStatus = "processing"
 )
 
+// Defines values for FontFormat.
+const (
+	Otf FontFormat = "otf"
+	Ttf FontFormat = "ttf"
+)
+
 // Defines values for FontUploadLinkUploadInfoMethod.
 const (
 	FontUploadLinkUploadInfoMethodPUT FontUploadLinkUploadInfoMethod = "PUT"
+)
+
+// Defines values for JobAssetFit.
+const (
+	Contain JobAssetFit = "contain"
+	Cover   JobAssetFit = "cover"
 )
 
 // Defines values for JobAssetNestedSettingsEngine.
 const (
 	JobAssetNestedSettingsEngineAe2025 JobAssetNestedSettingsEngine = "ae2025"
 	JobAssetNestedSettingsEngineAe2026 JobAssetNestedSettingsEngine = "ae2026"
+	JobAssetNestedSettingsEngineAe2027 JobAssetNestedSettingsEngine = "ae2027"
 )
 
 // Defines values for JobAssetNestedSettingsQuality.
@@ -83,6 +96,7 @@ const (
 const (
 	JobCreationSettingsEngineAe2025 JobCreationSettingsEngine = "ae2025"
 	JobCreationSettingsEngineAe2026 JobCreationSettingsEngine = "ae2026"
+	JobCreationSettingsEngineAe2027 JobCreationSettingsEngine = "ae2027"
 	JobCreationSettingsEngineLottie JobCreationSettingsEngine = "lottie"
 )
 
@@ -129,6 +143,7 @@ const (
 const (
 	Ae2025 JoinJobAssetSettingsEngine = "ae2025"
 	Ae2026 JoinJobAssetSettingsEngine = "ae2026"
+	Ae2027 JoinJobAssetSettingsEngine = "ae2027"
 )
 
 // Defines values for JoinJobAssetSettingsQuality.
@@ -155,6 +170,47 @@ const (
 // Defines values for JoinVideoAssetType.
 const (
 	Video JoinVideoAssetType = "video"
+)
+
+// Defines values for ScriptAssetType.
+const (
+	Script ScriptAssetType = "script"
+)
+
+// Defines values for ScriptReceiptsAttemptsBackend.
+const (
+	ScriptReceiptsAttemptsBackendAe     ScriptReceiptsAttemptsBackend = "ae"
+	ScriptReceiptsAttemptsBackendLottie ScriptReceiptsAttemptsBackend = "lottie"
+)
+
+// Defines values for ScriptReceiptsAttemptsMode.
+const (
+	ScriptReceiptsAttemptsModeIsolated ScriptReceiptsAttemptsMode = "isolated"
+	ScriptReceiptsAttemptsModeLegacy   ScriptReceiptsAttemptsMode = "legacy"
+)
+
+// Defines values for ScriptReceiptsAttemptsProfile.
+const (
+	ScriptReceiptsAttemptsProfileAe1    ScriptReceiptsAttemptsProfile = "ae/1"
+	ScriptReceiptsAttemptsProfileAuto   ScriptReceiptsAttemptsProfile = "auto"
+	ScriptReceiptsAttemptsProfileLegacy ScriptReceiptsAttemptsProfile = "legacy"
+	ScriptReceiptsAttemptsProfileMixed  ScriptReceiptsAttemptsProfile = "mixed"
+	ScriptReceiptsAttemptsProfileNx1    ScriptReceiptsAttemptsProfile = "nx/1"
+)
+
+// Defines values for ScriptReceiptsAttemptsRoute.
+const (
+	ScriptReceiptsAttemptsRouteActions        ScriptReceiptsAttemptsRoute = "actions"
+	ScriptReceiptsAttemptsRouteAftereffects   ScriptReceiptsAttemptsRoute = "aftereffects"
+	ScriptReceiptsAttemptsRouteLottieFallback ScriptReceiptsAttemptsRoute = "lottie-fallback"
+)
+
+// Defines values for ScriptReceiptsAttemptsStatus.
+const (
+	ScriptReceiptsAttemptsStatusClaimed     ScriptReceiptsAttemptsStatus = "claimed"
+	ScriptReceiptsAttemptsStatusError       ScriptReceiptsAttemptsStatus = "error"
+	ScriptReceiptsAttemptsStatusFinished    ScriptReceiptsAttemptsStatus = "finished"
+	ScriptReceiptsAttemptsStatusInterrupted ScriptReceiptsAttemptsStatus = "interrupted"
 )
 
 // Defines values for TemplateEngine.
@@ -186,11 +242,11 @@ const (
 
 // Defines values for TemplateV3Status.
 const (
-	AwaitingUpload TemplateV3Status = "awaiting_upload"
-	Downloading    TemplateV3Status = "downloading"
-	Error          TemplateV3Status = "error"
-	Processing     TemplateV3Status = "processing"
-	Uploaded       TemplateV3Status = "uploaded"
+	TemplateV3StatusAwaitingUpload TemplateV3Status = "awaiting_upload"
+	TemplateV3StatusDownloading    TemplateV3Status = "downloading"
+	TemplateV3StatusError          TemplateV3Status = "error"
+	TemplateV3StatusProcessing     TemplateV3Status = "processing"
+	TemplateV3StatusUploaded       TemplateV3Status = "uploaded"
 )
 
 // Defines values for TemplateV3Type.
@@ -206,6 +262,12 @@ const (
 const (
 	False ListJobsParamsMinimal = "false"
 	True  ListJobsParamsMinimal = "true"
+)
+
+// Defines values for GetScriptingCapabilitiesParamsBackend.
+const (
+	Ae     GetScriptingCapabilitiesParamsBackend = "ae"
+	Lottie GetScriptingCapabilitiesParamsBackend = "lottie"
 )
 
 // BatchCancellationJobResult Cancellation result for a top-level job belonging to the batch.
@@ -300,8 +362,11 @@ type BatchCreationResponse struct {
 		// MissingFonts Fonts referenced in template but not found in team's font library
 		MissingFonts *[]string `json:"missingFonts,omitempty"`
 
-		// OutputUrl URL where the rendered output will be available
+		// OutputUrl Anticipated output URL. Isolated scripting jobs publish their URL on completion. Read the finished job for the final URL.
 		OutputUrl *string `json:"outputUrl,omitempty"`
+
+		// Scripting Server-selected engine and bounded worker diagnostics for recent attempts. Lottie jobs with permission to evaluate embedded formulas can report inspection even with no script assets and zero operations. The attempt identifier cannot authorize an update.
+		Scripting *ScriptReceipts `json:"scripting,omitempty"`
 
 		// Status Initial job status ('queued', or 'pending' for jobs waiting on child jobs); the current status for jobs that already existed in the batch
 		Status *string `json:"status,omitempty"`
@@ -335,6 +400,9 @@ type BatchStatusResponse struct {
 
 		// OutputUrl URL to the rendered output (available when finished)
 		OutputUrl *string `json:"outputUrl,omitempty"`
+
+		// Scripting Server-selected engine and bounded worker diagnostics for recent attempts. Lottie jobs with permission to evaluate embedded formulas can report inspection even with no script assets and zero operations. The attempt identifier cannot authorize an update.
+		Scripting *ScriptReceipts `json:"scripting,omitempty"`
 
 		// Stats Job statistics (only included for finished or error states)
 		Stats *struct {
@@ -391,8 +459,11 @@ type Font struct {
 	// FamilyName Font family name (e.g., "Arial", "Helvetica Neue") extracted from font metadata (or custom)
 	FamilyName *string `json:"familyName,omitempty"`
 
-	// FileName Original font file name as uploaded (supports TTF only). This is the file name referenced in pushed jobs.
+	// FileName Original font file name as uploaded (single-face TTF or OTF). This is the file name referenced in pushed jobs.
 	FileName *string `json:"fileName,omitempty"`
+
+	// Format Font format verified at upload. Collections and web fonts are unsupported.
+	Format *FontFormat `json:"format,omitempty"`
 
 	// Id Unique font identifier
 	Id *string `json:"id,omitempty"`
@@ -400,6 +471,9 @@ type Font struct {
 	// StyleName Font style name (e.g., "Bold") extracted from font metadata; Regular when the font names none
 	StyleName *string `json:"styleName,omitempty"`
 }
+
+// FontFormat Font format verified at upload. Collections and web fonts are unsupported.
+type FontFormat string
 
 // FontUploadLink A signed link to upload one font file to, and the id that completes the upload
 type FontUploadLink struct {
@@ -443,6 +517,9 @@ type Job struct {
 	// Progress Render progress as a percentage (0.0 to 100.0)
 	Progress *float32 `json:"progress,omitempty"`
 
+	// Scripting Server-selected engine and bounded worker diagnostics for recent attempts. Lottie jobs with permission to evaluate embedded formulas can report inspection even with no script assets and zero operations. The attempt identifier cannot authorize an update.
+	Scripting *ScriptReceipts `json:"scripting,omitempty"`
+
 	// Stats Detailed timing and metadata statistics for the job
 	Stats *struct {
 		// CreatedAt ISO timestamp when the job was initially created
@@ -479,17 +556,32 @@ type Job struct {
 
 // JobAsset Asset to be used in job rendering, containing source information and target layer details. For function assets, provide the function identifier in `name` and arguments in `params`.
 type JobAsset struct {
+	// Audio Include the Lottie video soundtrack. Muted by default.
+	Audio *bool `json:"audio,omitempty"`
+
 	// Composition Name of the composition whose layer the asset changes. Without it, matching layers in every composition are changed.
 	Composition *string `json:"composition,omitempty"`
 
 	// Conform When true for video, image, or audio assets, the worker normalizes the downloaded media to a render-engine-safe target format before assembly. If omitted, the API auto-enables conform for known risky inputs such as WebM, WebP, GIF, and OGG/OGA sources. GIF inputs are converted to a ProRes 4444 MOV file and treated as video.
 	Conform *bool `json:"conform,omitempty"`
 
-	// LayerName Target layer name in the After Effects composition where this asset will be applied
+	// Fit Fit video inside the Lottie image slot. Defaults to cover.
+	Fit *JobAssetFit `json:"fit,omitempty"`
+
+	// LayerIndex Lottie layer index (ind). For media this selects one root layer instead of layerName.
+	LayerIndex *int `json:"layerIndex,omitempty"`
+
+	// LayerName Name of the target layer. For Lottie time-based media, use one root layer name or index. Audio without either selector plays on the composition timeline.
 	LayerName *string `json:"layerName,omitempty"`
+
+	// Loop Repeat the trimmed Lottie clip. Requires trimEndMs.
+	Loop *bool `json:"loop,omitempty"`
 
 	// Name Human-readable name for the asset. For function assets (`type: function`), this should be the NX function name (for example, `nx:layer-autoscale`).
 	Name *string `json:"name,omitempty"`
+
+	// OffsetMs Delay from the layer start time (st, falling back to ip) or composition start. Negative values advance the clip.
+	OffsetMs *int `json:"offsetMs,omitempty"`
 
 	// Params Optional parameters for function assets. For supported NX layer functions (`nx:layer-autoscale`, `nx:layer-duration-set`, `nx:layer-start-set`, `nx:layer-state-set`, `nx:solid-color-set`, `nx:text-params-set`), `params.layerName` accepts a single string or an array of strings. When an array is provided, the API expands the function asset into multiple per-layer assets while preserving the original `assets` order.
 	Params *JobAsset_Params `json:"params,omitempty"`
@@ -500,13 +592,25 @@ type JobAsset struct {
 	// Src Public HTTP(S), native s3:/gs:, inline data:, or a file: URL inside the current job work directory. The worker rejects local paths and symlinks escaping that directory. Other schemes and non-public network destinations are rejected.
 	Src *string `json:"src,omitempty"`
 
-	// Type Asset type (e.g., image, video, audio, text, data, script, job)
+	// TrimEndMs Exclusive source end in milliseconds. Must exceed trimStartMs.
+	TrimEndMs *int `json:"trimEndMs,omitempty"`
+
+	// TrimStartMs Start of the Lottie source clip in milliseconds.
+	TrimStartMs *int `json:"trimStartMs,omitempty"`
+
+	// Type Ordinary media, data, text or function asset.
 	Type string `json:"type"`
 
 	// Value For `text`, `data` and `essential` assets: the value to set, such as a string, a number or an RGB array from 0 to 1.
-	Value                interface{}            `json:"value,omitempty"`
+	Value interface{} `json:"value,omitempty"`
+
+	// Volume Linear multiplier for a Lottie audio track. Defaults to 1. Video requires audio enabled.
+	Volume               *float32               `json:"volume,omitempty"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
+
+// JobAssetFit Fit video inside the Lottie image slot. Defaults to cover.
+type JobAssetFit string
 
 // JobAssetParamsLayerName0 Single target layer name
 type JobAssetParamsLayerName0 = string
@@ -616,7 +720,7 @@ type JobCreation struct {
 	// Assets Collection of media assets (images, videos, audio, scripts, text) or nested job assets (type: 'job') to use in the render. Nested job assets render as child jobs first, with output injected into the parent composition. For supported NX layer functions, `params.layerName` can be a string or an array of strings; array values are expanded in place while preserving asset order.
 	Assets *[]JobCreation_Assets_Item `json:"assets,omitempty"`
 
-	// Fonts List of font file names to include in the render environment
+	// Fonts Exact uploaded file names. Stored templates can match internal PostScript or family and style names automatically. With template.src, list the required team fonts here or bundle them with the template.
 	Fonts *[]string `json:"fonts,omitempty"`
 
 	// Preview Generate a low-quality preview render instead of full quality output
@@ -627,7 +731,7 @@ type JobCreation struct {
 		// Codec Output codec specification (e.g., 'h264_vbr_15mbps', 'prores_422', 'png', 'jpeg')
 		Codec *string `json:"codec,omitempty"`
 
-		// Engine Render engine: an After Effects version (ae2026 when omitted), or lottie to render a Lottie template (.json, .zip or .lottie) on action workers. lottie needs Lottie rendering turned on for the team, takes data, text and image assets and video or image settings, and is required for a Lottie template.src.
+		// Engine Choose an After Effects version (ae2026 by default, ae2027 only on Workers advertising that installation) or lottie to render a Lottie template (.json, .zip or .lottie). A Lottie template.src requires lottie and team access to Lottie rendering. Lottie accepts data, text, image, video, audio and script assets. Audio requires video output. Scripts also require team scripting permission.
 		Engine *JobCreationSettingsEngine `json:"engine,omitempty"`
 
 		// Frames Frame specification - single frame number, [start, end] range or [start, end, skip]. Required for image type unless an nx:preview image function names the frame.
@@ -646,7 +750,7 @@ type JobCreation struct {
 		Type *JobCreationSettingsType `json:"type,omitempty"`
 	} `json:"settings,omitempty"`
 
-	// Template Template configuration defining the After Effects project and composition to render. Provide exactly one of `id` (an uploaded template) or `src` (a template URL); sending both, or neither, is rejected.
+	// Template Choose an After Effects project or Lottie animation. Provide exactly one of `id` (an uploaded template) or `src` (a template URL). A linked Lottie animation requires `settings.engine` set to `lottie`.
 	Template JobTemplate `json:"template"`
 
 	// Upload Custom upload configuration for output files to external storage providers
@@ -654,7 +758,7 @@ type JobCreation struct {
 		// OutputUrl Custom base URL for accessing uploaded files publicly
 		OutputUrl *string `json:"outputUrl,omitempty"`
 
-		// Params Provider-specific upload parameters and credentials
+		// Params Stored references must fill both credential fields and match the approved names, team, endpoint, region and bucket.
 		Params *struct {
 			// AccessKeyId AWS access key ID or equivalent credential (required)
 			AccessKeyId string `json:"accessKeyId"`
@@ -692,7 +796,7 @@ type JobCreation_Assets_Item struct {
 	union json.RawMessage
 }
 
-// JobCreationSettingsEngine Render engine: an After Effects version (ae2026 when omitted), or lottie to render a Lottie template (.json, .zip or .lottie) on action workers. lottie needs Lottie rendering turned on for the team, takes data, text and image assets and video or image settings, and is required for a Lottie template.src.
+// JobCreationSettingsEngine Choose an After Effects version (ae2026 by default, ae2027 only on Workers advertising that installation) or lottie to render a Lottie template (.json, .zip or .lottie). A Lottie template.src requires lottie and team access to Lottie rendering. Lottie accepts data, text, image, video, audio and script assets. Audio requires video output. Scripts also require team scripting permission.
 type JobCreationSettingsEngine string
 
 // JobCreationSettingsFrames0 Single frame number to render as image
@@ -750,8 +854,8 @@ type JobCreationResponse struct {
 	// MissingFonts List of fonts referenced in template but not found in team's font library
 	MissingFonts *[]string `json:"missingFonts,omitempty"`
 
-	// OutputUrl URL where the rendered output will be available
-	OutputUrl string `json:"outputUrl"`
+	// OutputUrl Anticipated output URL. Isolated scripting jobs publish their URL on completion. Read the finished job for the final URL.
+	OutputUrl *string `json:"outputUrl,omitempty"`
 
 	// Status 'queued' for regular jobs, 'pending' for jobs waiting on child jobs (nested job assets or nx:genai functions)
 	Status JobCreationResponseStatus `json:"status"`
@@ -760,18 +864,18 @@ type JobCreationResponse struct {
 // JobCreationResponseStatus 'queued' for regular jobs, 'pending' for jobs waiting on child jobs (nested job assets or nx:genai functions)
 type JobCreationResponseStatus string
 
-// JobTemplate Template configuration defining the After Effects project and composition to render. Provide exactly one of `id` (an uploaded template) or `src` (a template URL); sending both, or neither, is rejected.
+// JobTemplate Choose an After Effects project or Lottie animation. Provide exactly one of `id` (an uploaded template) or `src` (a template URL). A linked Lottie animation requires `settings.engine` set to `lottie`.
 type JobTemplate struct {
-	// Composition Name of the specific composition within the template to render (optional for .mogrt)
+	// Composition For After Effects, the composition to render. Optional for .mogrt files. For Lottie, supply the animation name when an archive contains more than one animation and has no unambiguous default.
 	Composition *string `json:"composition"`
 
 	// Id Unique template identifier in ULID format (26 characters, uppercase alphanumeric). Use instead of `src`.
 	Id *string `json:"id,omitempty"`
 
-	// Name Project file name. Required with `src`: for a .zip, the path of the .aep inside the archive (for example `project/main.aep`); otherwise the file name of the .aep or .mogrt. With `id`, it defaults to the name detected when the template was uploaded.
+	// Name Required only for linked After Effects projects. Use the .aep or .mogrt filename, or the path to the .aep inside a .zip archive, for example `project/main.aep`. An uploaded template defaults to the detected filename. Lottie ignores this field.
 	Name *string `json:"name,omitempty"`
 
-	// Src Use instead of `id`. Public HTTP(S), native s3:/gs:, inline data:, or a file: URL inside the current job work directory for an After Effects template (.aep, .mogrt, or .zip file). The worker rejects paths and symlinks escaping that directory and non-public network destinations. Requires `name`.
+	// Src Use instead of `id`. For Lottie, supply a public HTTP(S) URL to a .json, .zip or .lottie file. For After Effects, supply a .aep, .mogrt or .zip file via HTTP(S), native s3:/gs:, inline data: or a file: URL inside the current job work directory. The worker rejects paths and symlinks escaping that directory and non-public network destinations.
 	Src                  *string                `json:"src,omitempty"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
@@ -800,7 +904,7 @@ type JobWebhookMethod string
 // JoinJobAsset A job asset that will be rendered first and its output included in the stitch
 type JoinJobAsset struct {
 	// Assets Assets to inject into the child job
-	Assets *[]JobAsset `json:"assets,omitempty"`
+	Assets *[]JoinJobAsset_Assets_Item `json:"assets,omitempty"`
 
 	// Preview Generate preview quality
 	Preview *bool `json:"preview,omitempty"`
@@ -834,6 +938,11 @@ type JoinJobAsset struct {
 	Type JoinJobAssetType `json:"type"`
 }
 
+// JoinJobAsset_Assets_Item defines model for JoinJobAsset.assets.Item.
+type JoinJobAsset_Assets_Item struct {
+	union json.RawMessage
+}
+
 // JoinJobAssetSettingsEngine After Effects render engine version for the child job
 type JoinJobAssetSettingsEngine string
 
@@ -862,7 +971,7 @@ type JoinJobCreation struct {
 	// Settings Settings for the stitch/join operation
 	Settings *JoinSettings `json:"settings,omitempty"`
 
-	// Upload Custom upload configuration (same as regular job creation)
+	// Upload Custom upload configuration. Stored credentials require the approved pair of secret names for this team, endpoint, region and bucket.
 	Upload *struct {
 		OutputUrl *string `json:"outputUrl,omitempty"`
 		Params    *struct {
@@ -910,6 +1019,79 @@ type JoinVideoAsset struct {
 // JoinVideoAssetType Must be 'video' for static video assets
 type JoinVideoAssetType string
 
+// ScriptAsset Scripts run in asset order. Use the same input for After Effects and Lottie. Team scripting permission is required. After Effects uses the team’s selected engine. Lottie always runs scripts in isolation. Each isolated render supports up to 16 scripts. The server selects the runtime and never switches engines on failure.
+type ScriptAsset struct {
+	// Digest Optional SHA-256 digest of the exact source bytes in hexadecimal. Uppercase and lowercase are accepted. A mismatch fails the job. Without a digest, an isolated render pins the first successful download for retries.
+	Digest *string `json:"digest,omitempty"`
+
+	// Extension Optional source extension. Isolated scripts support js and jsx.
+	Extension *string `json:"extension,omitempty"`
+
+	// Keyword Optional parameter object name.
+	Keyword *string `json:"keyword,omitempty"`
+
+	// Parameters Parameters made available to this script. Isolated scripts accept up to 1024 literal JSON parameters, 64 KiB in total and depth 16. Secret references and function parameters are unavailable in isolation.
+	Parameters *[]struct {
+		// Key A unique name in this script. In isolation, use up to 128 letters, digits, periods, underscores or hyphens.
+		Key string `json:"key"`
+
+		// Type When provided for an isolated script, must match the JSON type of the value.
+		Type *string `json:"type,omitempty"`
+
+		// Value A literal parameter value such as a headline or a public image URL.
+		Value interface{} `json:"value"`
+	} `json:"parameters,omitempty"`
+
+	// Sandbox Legacy After Effects sandbox options. Ignored for isolated scripts.
+	Sandbox interface{} `json:"sandbox,omitempty"`
+
+	// Src JavaScript source. Isolated scripts accept public HTTPS URLs or data:text/javascript, UTF-8 source, optionally base64 encoded. Limits are 256 KiB per script and 1 MiB per render.
+	Src  string          `json:"src"`
+	Type ScriptAssetType `json:"type"`
+}
+
+// ScriptAssetType defines model for ScriptAsset.Type.
+type ScriptAssetType string
+
+// ScriptReceipts Server-selected engine and bounded worker diagnostics for recent attempts. Lottie jobs with permission to evaluate embedded formulas can report inspection even with no script assets and zero operations. The attempt identifier cannot authorize an update.
+type ScriptReceipts struct {
+	Attempts []struct {
+		AttemptId      *openapi_types.UUID            `json:"attemptId,omitempty"`
+		Backend        *ScriptReceiptsAttemptsBackend `json:"backend,omitempty"`
+		DurationMs     *float32                       `json:"durationMs,omitempty"`
+		ErrorCode      *string                        `json:"errorCode,omitempty"`
+		Logs           *[]string                      `json:"logs,omitempty"`
+		Mode           *ScriptReceiptsAttemptsMode    `json:"mode,omitempty"`
+		Operations     *int                           `json:"operations,omitempty"`
+		PolicyRevision *int                           `json:"policyRevision,omitempty"`
+		Profile        *ScriptReceiptsAttemptsProfile `json:"profile,omitempty"`
+		RendererBuild  *string                        `json:"rendererBuild,omitempty"`
+		Route          *ScriptReceiptsAttemptsRoute   `json:"route,omitempty"`
+		RpcP95Ms       *float32                       `json:"rpcP95Ms,omitempty"`
+		StartupMs      *float32                       `json:"startupMs,omitempty"`
+		Status         *ScriptReceiptsAttemptsStatus  `json:"status,omitempty"`
+		Warnings       *[]struct {
+			Code *string `json:"code,omitempty"`
+		} `json:"warnings,omitempty"`
+		WorkerBuild *string `json:"workerBuild,omitempty"`
+	} `json:"attempts"`
+}
+
+// ScriptReceiptsAttemptsBackend defines model for ScriptReceipts.Attempts.Backend.
+type ScriptReceiptsAttemptsBackend string
+
+// ScriptReceiptsAttemptsMode defines model for ScriptReceipts.Attempts.Mode.
+type ScriptReceiptsAttemptsMode string
+
+// ScriptReceiptsAttemptsProfile defines model for ScriptReceipts.Attempts.Profile.
+type ScriptReceiptsAttemptsProfile string
+
+// ScriptReceiptsAttemptsRoute defines model for ScriptReceipts.Attempts.Route.
+type ScriptReceiptsAttemptsRoute string
+
+// ScriptReceiptsAttemptsStatus defines model for ScriptReceipts.Attempts.Status.
+type ScriptReceiptsAttemptsStatus string
+
 // Secret Secret object for storing secure environment variables and configuration
 type Secret struct {
 	// CreatedAt ISO timestamp when the secret was created
@@ -918,7 +1100,7 @@ type Secret struct {
 	// Id Unique secret identifier
 	Id string `json:"id"`
 
-	// Name Secret name/key used for reference in jobs
+	// Name Secret name for use only in approved integration credential fields
 	Name string `json:"name"`
 }
 
@@ -1171,13 +1353,13 @@ type UploadFontMultipartBody struct {
 	// FamilyName Optional font family name override (auto-detected if not provided)
 	FamilyName *string `json:"familyName,omitempty"`
 
-	// Font Font file to upload (supports TTF only)
+	// Font Font file to upload (single-face TTF or OTF)
 	Font *openapi_types.File `json:"font,omitempty"`
 }
 
 // CreateFontUploadLinkJSONBody defines parameters for CreateFontUploadLink.
 type CreateFontUploadLinkJSONBody struct {
-	// FileName The font's file name, ending in .ttf, without slashes, quotes or control characters. The font keeps it; jobs refer to it.
+	// FileName The font's file name, ending in .ttf or .otf, without slashes, quotes or control characters. The font keeps it; jobs refer to it.
 	FileName string `json:"fileName"`
 }
 
@@ -1213,6 +1395,14 @@ type ListJobsParams struct {
 
 // ListJobsParamsMinimal defines parameters for ListJobs.
 type ListJobsParamsMinimal string
+
+// GetScriptingCapabilitiesParams defines parameters for GetScriptingCapabilities.
+type GetScriptingCapabilitiesParams struct {
+	Backend GetScriptingCapabilitiesParamsBackend `form:"backend" json:"backend"`
+}
+
+// GetScriptingCapabilitiesParamsBackend defines parameters for GetScriptingCapabilities.
+type GetScriptingCapabilitiesParamsBackend string
 
 // UpdateTemplateJSONBody defines parameters for UpdateTemplate.
 type UpdateTemplateJSONBody struct {
@@ -1292,6 +1482,14 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 		return err
 	}
 
+	if raw, found := object["audio"]; found {
+		err = json.Unmarshal(raw, &a.Audio)
+		if err != nil {
+			return fmt.Errorf("error reading 'audio': %w", err)
+		}
+		delete(object, "audio")
+	}
+
 	if raw, found := object["composition"]; found {
 		err = json.Unmarshal(raw, &a.Composition)
 		if err != nil {
@@ -1308,6 +1506,22 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 		delete(object, "conform")
 	}
 
+	if raw, found := object["fit"]; found {
+		err = json.Unmarshal(raw, &a.Fit)
+		if err != nil {
+			return fmt.Errorf("error reading 'fit': %w", err)
+		}
+		delete(object, "fit")
+	}
+
+	if raw, found := object["layerIndex"]; found {
+		err = json.Unmarshal(raw, &a.LayerIndex)
+		if err != nil {
+			return fmt.Errorf("error reading 'layerIndex': %w", err)
+		}
+		delete(object, "layerIndex")
+	}
+
 	if raw, found := object["layerName"]; found {
 		err = json.Unmarshal(raw, &a.LayerName)
 		if err != nil {
@@ -1316,12 +1530,28 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 		delete(object, "layerName")
 	}
 
+	if raw, found := object["loop"]; found {
+		err = json.Unmarshal(raw, &a.Loop)
+		if err != nil {
+			return fmt.Errorf("error reading 'loop': %w", err)
+		}
+		delete(object, "loop")
+	}
+
 	if raw, found := object["name"]; found {
 		err = json.Unmarshal(raw, &a.Name)
 		if err != nil {
 			return fmt.Errorf("error reading 'name': %w", err)
 		}
 		delete(object, "name")
+	}
+
+	if raw, found := object["offsetMs"]; found {
+		err = json.Unmarshal(raw, &a.OffsetMs)
+		if err != nil {
+			return fmt.Errorf("error reading 'offsetMs': %w", err)
+		}
+		delete(object, "offsetMs")
 	}
 
 	if raw, found := object["params"]; found {
@@ -1348,6 +1578,22 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 		delete(object, "src")
 	}
 
+	if raw, found := object["trimEndMs"]; found {
+		err = json.Unmarshal(raw, &a.TrimEndMs)
+		if err != nil {
+			return fmt.Errorf("error reading 'trimEndMs': %w", err)
+		}
+		delete(object, "trimEndMs")
+	}
+
+	if raw, found := object["trimStartMs"]; found {
+		err = json.Unmarshal(raw, &a.TrimStartMs)
+		if err != nil {
+			return fmt.Errorf("error reading 'trimStartMs': %w", err)
+		}
+		delete(object, "trimStartMs")
+	}
+
 	if raw, found := object["type"]; found {
 		err = json.Unmarshal(raw, &a.Type)
 		if err != nil {
@@ -1362,6 +1608,14 @@ func (a *JobAsset) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'value': %w", err)
 		}
 		delete(object, "value")
+	}
+
+	if raw, found := object["volume"]; found {
+		err = json.Unmarshal(raw, &a.Volume)
+		if err != nil {
+			return fmt.Errorf("error reading 'volume': %w", err)
+		}
+		delete(object, "volume")
 	}
 
 	if len(object) != 0 {
@@ -1383,6 +1637,13 @@ func (a JobAsset) MarshalJSON() ([]byte, error) {
 	var err error
 	object := make(map[string]json.RawMessage)
 
+	if a.Audio != nil {
+		object["audio"], err = json.Marshal(a.Audio)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'audio': %w", err)
+		}
+	}
+
 	if a.Composition != nil {
 		object["composition"], err = json.Marshal(a.Composition)
 		if err != nil {
@@ -1397,6 +1658,20 @@ func (a JobAsset) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.Fit != nil {
+		object["fit"], err = json.Marshal(a.Fit)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'fit': %w", err)
+		}
+	}
+
+	if a.LayerIndex != nil {
+		object["layerIndex"], err = json.Marshal(a.LayerIndex)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'layerIndex': %w", err)
+		}
+	}
+
 	if a.LayerName != nil {
 		object["layerName"], err = json.Marshal(a.LayerName)
 		if err != nil {
@@ -1404,10 +1679,24 @@ func (a JobAsset) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.Loop != nil {
+		object["loop"], err = json.Marshal(a.Loop)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'loop': %w", err)
+		}
+	}
+
 	if a.Name != nil {
 		object["name"], err = json.Marshal(a.Name)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'name': %w", err)
+		}
+	}
+
+	if a.OffsetMs != nil {
+		object["offsetMs"], err = json.Marshal(a.OffsetMs)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'offsetMs': %w", err)
 		}
 	}
 
@@ -1432,6 +1721,20 @@ func (a JobAsset) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.TrimEndMs != nil {
+		object["trimEndMs"], err = json.Marshal(a.TrimEndMs)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'trimEndMs': %w", err)
+		}
+	}
+
+	if a.TrimStartMs != nil {
+		object["trimStartMs"], err = json.Marshal(a.TrimStartMs)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'trimStartMs': %w", err)
+		}
+	}
+
 	object["type"], err = json.Marshal(a.Type)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'type': %w", err)
@@ -1440,6 +1743,13 @@ func (a JobAsset) MarshalJSON() ([]byte, error) {
 	object["value"], err = json.Marshal(a.Value)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'value': %w", err)
+	}
+
+	if a.Volume != nil {
+		object["volume"], err = json.Marshal(a.Volume)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'volume': %w", err)
+		}
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -1961,6 +2271,34 @@ func (t *JobAssetNested_Assets_Item) MergeJobAsset(v JobAsset) error {
 	return err
 }
 
+// AsScriptAsset returns the union data inside the JobAssetNested_Assets_Item as a ScriptAsset
+func (t JobAssetNested_Assets_Item) AsScriptAsset() (ScriptAsset, error) {
+	var body ScriptAsset
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromScriptAsset overwrites any union data inside the JobAssetNested_Assets_Item as the provided ScriptAsset
+func (t *JobAssetNested_Assets_Item) FromScriptAsset(v ScriptAsset) error {
+	v.Type = "script"
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeScriptAsset performs a merge with any union data inside the JobAssetNested_Assets_Item, using the provided ScriptAsset
+func (t *JobAssetNested_Assets_Item) MergeScriptAsset(v ScriptAsset) error {
+	v.Type = "script"
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsJobAssetNested returns the union data inside the JobAssetNested_Assets_Item as a JobAssetNested
 func (t JobAssetNested_Assets_Item) AsJobAssetNested() (JobAssetNested, error) {
 	var body JobAssetNested
@@ -2007,6 +2345,8 @@ func (t JobAssetNested_Assets_Item) ValueByDiscriminator() (interface{}, error) 
 		return t.AsJobAsset()
 	case "job":
 		return t.AsJobAssetNested()
+	case "script":
+		return t.AsScriptAsset()
 	default:
 		return nil, errors.New("unknown discriminator value: " + discriminator)
 	}
@@ -2112,6 +2452,34 @@ func (t *JobCreation_Assets_Item) MergeJobAsset(v JobAsset) error {
 	return err
 }
 
+// AsScriptAsset returns the union data inside the JobCreation_Assets_Item as a ScriptAsset
+func (t JobCreation_Assets_Item) AsScriptAsset() (ScriptAsset, error) {
+	var body ScriptAsset
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromScriptAsset overwrites any union data inside the JobCreation_Assets_Item as the provided ScriptAsset
+func (t *JobCreation_Assets_Item) FromScriptAsset(v ScriptAsset) error {
+	v.Type = "script"
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeScriptAsset performs a merge with any union data inside the JobCreation_Assets_Item, using the provided ScriptAsset
+func (t *JobCreation_Assets_Item) MergeScriptAsset(v ScriptAsset) error {
+	v.Type = "script"
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 // AsJobAssetNested returns the union data inside the JobCreation_Assets_Item as a JobAssetNested
 func (t JobCreation_Assets_Item) AsJobAssetNested() (JobAssetNested, error) {
 	var body JobAssetNested
@@ -2158,6 +2526,8 @@ func (t JobCreation_Assets_Item) ValueByDiscriminator() (interface{}, error) {
 		return t.AsJobAsset()
 	case "job":
 		return t.AsJobAssetNested()
+	case "script":
+		return t.AsScriptAsset()
 	default:
 		return nil, errors.New("unknown discriminator value: " + discriminator)
 	}
@@ -2231,6 +2601,94 @@ func (t JobCreation_Settings_Frames) MarshalJSON() ([]byte, error) {
 }
 
 func (t *JobCreation_Settings_Frames) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsJobAsset returns the union data inside the JoinJobAsset_Assets_Item as a JobAsset
+func (t JoinJobAsset_Assets_Item) AsJobAsset() (JobAsset, error) {
+	var body JobAsset
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromJobAsset overwrites any union data inside the JoinJobAsset_Assets_Item as the provided JobAsset
+func (t *JoinJobAsset_Assets_Item) FromJobAsset(v JobAsset) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeJobAsset performs a merge with any union data inside the JoinJobAsset_Assets_Item, using the provided JobAsset
+func (t *JoinJobAsset_Assets_Item) MergeJobAsset(v JobAsset) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsScriptAsset returns the union data inside the JoinJobAsset_Assets_Item as a ScriptAsset
+func (t JoinJobAsset_Assets_Item) AsScriptAsset() (ScriptAsset, error) {
+	var body ScriptAsset
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromScriptAsset overwrites any union data inside the JoinJobAsset_Assets_Item as the provided ScriptAsset
+func (t *JoinJobAsset_Assets_Item) FromScriptAsset(v ScriptAsset) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeScriptAsset performs a merge with any union data inside the JoinJobAsset_Assets_Item, using the provided ScriptAsset
+func (t *JoinJobAsset_Assets_Item) MergeScriptAsset(v ScriptAsset) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsJobAssetNested returns the union data inside the JoinJobAsset_Assets_Item as a JobAssetNested
+func (t JoinJobAsset_Assets_Item) AsJobAssetNested() (JobAssetNested, error) {
+	var body JobAssetNested
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromJobAssetNested overwrites any union data inside the JoinJobAsset_Assets_Item as the provided JobAssetNested
+func (t *JoinJobAsset_Assets_Item) FromJobAssetNested(v JobAssetNested) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeJobAssetNested performs a merge with any union data inside the JoinJobAsset_Assets_Item, using the provided JobAssetNested
+func (t *JoinJobAsset_Assets_Item) MergeJobAssetNested(v JobAssetNested) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t JoinJobAsset_Assets_Item) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *JoinJobAsset_Assets_Item) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }
@@ -2518,6 +2976,9 @@ type ClientInterface interface {
 
 	// GetJobLogs request
 	GetJobLogs(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetScriptingCapabilities request
+	GetScriptingCapabilities(ctx context.Context, params *GetScriptingCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListSecrets request
 	ListSecrets(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2825,6 +3286,18 @@ func (c *Client) CancelJob(ctx context.Context, id string, reqEditors ...Request
 
 func (c *Client) GetJobLogs(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetJobLogsRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetScriptingCapabilities(ctx context.Context, params *GetScriptingCapabilitiesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetScriptingCapabilitiesRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -3737,6 +4210,51 @@ func NewGetJobLogsRequest(server string, id string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewGetScriptingCapabilitiesRequest generates requests for GetScriptingCapabilities
+func NewGetScriptingCapabilitiesRequest(server string, params *GetScriptingCapabilitiesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/scripting/capabilities")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := queryURL.Query()
+
+		if queryFrag, err := runtime.StyleParamWithLocation("form", true, "backend", runtime.ParamLocationQuery, params.Backend); err != nil {
+			return nil, err
+		} else if parsed, err := url.ParseQuery(queryFrag); err != nil {
+			return nil, err
+		} else {
+			for k, v := range parsed {
+				for _, v2 := range v {
+					queryValues.Add(k, v2)
+				}
+			}
+		}
+
+		queryURL.RawQuery = queryValues.Encode()
+	}
+
+	req, err := http.NewRequest("GET", queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListSecretsRequest generates requests for ListSecrets
 func NewListSecretsRequest(server string) (*http.Request, error) {
 	var err error
@@ -4423,6 +4941,9 @@ type ClientWithResponsesInterface interface {
 	// GetJobLogsWithResponse request
 	GetJobLogsWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetJobLogsResponse, error)
 
+	// GetScriptingCapabilitiesWithResponse request
+	GetScriptingCapabilitiesWithResponse(ctx context.Context, params *GetScriptingCapabilitiesParams, reqEditors ...RequestEditorFn) (*GetScriptingCapabilitiesResponse, error)
+
 	// ListSecretsWithResponse request
 	ListSecretsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListSecretsResponse, error)
 
@@ -4879,6 +5400,35 @@ func (r GetJobLogsResponse) Status() string {
 
 // StatusCode returns HTTPResponse.StatusCode
 func (r GetJobLogsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+type GetScriptingCapabilitiesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *struct {
+		Backend      GetScriptingCapabilities200Backend `json:"backend"`
+		Capabilities []string                           `json:"capabilities"`
+		Enabled      bool                               `json:"enabled"`
+		Version      GetScriptingCapabilities200Version `json:"version"`
+	}
+}
+type GetScriptingCapabilities200Backend string
+type GetScriptingCapabilities200Version int
+
+// Status returns HTTPResponse.Status
+func (r GetScriptingCapabilitiesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetScriptingCapabilitiesResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -5455,6 +6005,15 @@ func (c *ClientWithResponses) GetJobLogsWithResponse(ctx context.Context, id str
 		return nil, err
 	}
 	return ParseGetJobLogsResponse(rsp)
+}
+
+// GetScriptingCapabilitiesWithResponse request returning *GetScriptingCapabilitiesResponse
+func (c *ClientWithResponses) GetScriptingCapabilitiesWithResponse(ctx context.Context, params *GetScriptingCapabilitiesParams, reqEditors ...RequestEditorFn) (*GetScriptingCapabilitiesResponse, error) {
+	rsp, err := c.GetScriptingCapabilities(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetScriptingCapabilitiesResponse(rsp)
 }
 
 // ListSecretsWithResponse request returning *ListSecretsResponse
@@ -6432,6 +6991,37 @@ func ParseGetJobLogsResponse(rsp *http.Response) (*GetJobLogsResponse, error) {
 			return nil, err
 		}
 		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetScriptingCapabilitiesResponse parses an HTTP response from a GetScriptingCapabilitiesWithResponse call
+func ParseGetScriptingCapabilitiesResponse(rsp *http.Response) (*GetScriptingCapabilitiesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetScriptingCapabilitiesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Backend      GetScriptingCapabilities200Backend `json:"backend"`
+			Capabilities []string                           `json:"capabilities"`
+			Enabled      bool                               `json:"enabled"`
+			Version      GetScriptingCapabilities200Version `json:"version"`
+		}
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	}
 

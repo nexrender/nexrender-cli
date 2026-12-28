@@ -57,6 +57,7 @@ func NewRoot(state *State) *cobra.Command {
 	root.AddCommand(newAuthCommand(state))
 	root.AddCommand(newProfileCommand(state))
 	root.AddCommand(newJobCommand(state))
+	root.AddCommand(newScriptingCommand(state))
 	root.AddCommand(newTemplateCommand(state))
 	root.AddCommand(newBatchCommand(state))
 	root.AddCommand(newFontCommand(state))
