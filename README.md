@@ -144,13 +144,13 @@ nexrender job submit --file job.json --dry-run --jq '.ok'
 nexrender job show JOB_ID --jq '.data.scripting.attempts[-1]'
 ```
 
-Check each renderer independently. A team using legacy After Effects can also have isolated Lottie scripting. Use `settings.engine: "lottie"` for a linked Lottie template, and choose video or image output. An uploaded template ID identifies its renderer.
+Check each renderer independently. A team using legacy After Effects can also have isolated Lottie scripting. Use `settings.engine: "lottie"` for a linked Lottie template, and choose video or image output. An uploaded template ID identifies its renderer. AE defaults to `ae2026`. Use `ae2027` only with a pool that offers that version.
 
 `scripting check` is optional and local. It accepts a file or stdin, computes `.data.digest` from the exact bytes and flags potential migration work. It only inspects text, including comments. Dry-run checks the job payload and digest format, and compares any supplied digest to inline source bytes. Neither runs the script or downloads a file. The worker checks the actual bytes and the selected targets. Isolated scripts can use promises and top-level `await`. Renderer operations run in order. See the [migration guide](https://www.nexrender.com/docs/cloud/scripting/migration) for existing JSX files.
 
 For [layer edits](https://www.nexrender.com/docs/cloud/scripting/portable#edit-the-layer-order), keyframes and other [portable operations](https://www.nexrender.com/docs/cloud/scripting/reference), check `nx.capabilities.supports` against the actual composition or layer. Attach [expressions](https://www.nexrender.com/docs/cloud/scripting/expressions) after completing those edits.
 
-To [add media layers](https://www.nexrender.com/docs/cloud/scripting/portable#add-media-layers), check `layer.addImage` on the composition before loading the image. Use `nx.layer.addImage(comp, {name: "Logo", source: nx.assets.image(url)})` on After Effects or Lottie. Check `layer.addVideo` and `layer.addAudio` separately for After Effects. Only load optional media when the renderer supports the operation.
+To [add media layers](https://www.nexrender.com/docs/cloud/scripting/portable#add-media-layers), check `layer.addImage` on the composition before loading the image. Use `nx.layer.addImage(comp, {name: "Logo", source: nx.assets.image(url)})` on After Effects or Lottie. On either renderer check `layer.addVideo` and `layer.addAudio` separately. On Lottie, use the root composition, one video and up to four sound tracks, including any enabled video audio. Select video output for sound. Only load optional media when the renderer supports the operation.
 
 To [draw and parent a shape](https://www.nexrender.com/docs/cloud/scripting/portable#create-and-parent-a-shape), check `layer.addShape` on the composition and `layer.setParent` on the child. Parenting preserves local transforms, so the child may move. Use `nx.text.info(title)` to [inspect static text](https://www.nexrender.com/docs/cloud/scripting/portable#inspect-a-text-layer) and treat missing layout metrics as unknown.
 

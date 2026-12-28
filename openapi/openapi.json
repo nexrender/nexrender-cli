@@ -43,7 +43,12 @@
           },
           "fileName": {
             "type": "string",
-            "description": "Original font file name as uploaded (supports TTF only). This is the file name referenced in pushed jobs."
+            "description": "Original font file name as uploaded (single-face TTF or OTF). This is the file name referenced in pushed jobs."
+          },
+          "format": {
+            "type": "string",
+            "enum": ["ttf", "otf"],
+            "description": "Font format verified at upload. Collections and web fonts are unsupported."
           },
           "createdAt": {
             "type": "string",
@@ -194,8 +199,19 @@
           },
           "layerName": {
             "type": "string",
-            "description": "Target layer name in the After Effects composition where this asset will be applied"
+            "description": "Name of the target layer. For Lottie time-based media, use one root layer name or index. Audio without either selector plays on the composition timeline."
           },
+          "layerIndex": {
+            "type": "integer",
+            "description": "Lottie layer index (ind). For media this selects one root layer instead of layerName."
+          },
+          "trimStartMs": { "type": "integer", "minimum": 0, "maximum": 3600000, "description": "Start of the Lottie source clip in milliseconds." },
+          "trimEndMs": { "type": "integer", "minimum": 1, "maximum": 3600000, "description": "Exclusive source end in milliseconds. Must exceed trimStartMs." },
+          "offsetMs": { "type": "integer", "minimum": -3600000, "maximum": 3600000, "description": "Delay from the layer start time (st, falling back to ip) or composition start. Negative values advance the clip." },
+          "loop": { "type": "boolean", "description": "Repeat the trimmed Lottie clip. Requires trimEndMs." },
+          "fit": { "type": "string", "enum": ["cover", "contain"], "description": "Fit video inside the Lottie image slot. Defaults to cover." },
+          "audio": { "type": "boolean", "description": "Include the Lottie video soundtrack. Muted by default." },
+          "volume": { "type": "number", "minimum": 0, "maximum": 4, "description": "Linear multiplier for a Lottie audio track. Defaults to 1. Video requires audio enabled." },
           "composition": {
             "type": "string",
             "description": "Name of the composition whose layer the asset changes. Without it, matching layers in every composition are changed."
@@ -319,7 +335,7 @@
               },
               "engine": {
                 "type": "string",
-                "enum": ["ae2025", "ae2026"],
+                "enum": ["ae2025", "ae2026", "ae2027"],
                 "default": "ae2026",
                 "description": "After Effects render engine version for the child job"
               },
@@ -380,7 +396,11 @@
           "assets": {
             "type": "array",
             "items": {
-              "oneOf": [{ "$ref": "#/components/schemas/JobAsset" }, { "$ref": "#/components/schemas/ScriptAsset" }]
+              "oneOf": [
+                { "$ref": "#/components/schemas/JobAsset" },
+                { "$ref": "#/components/schemas/ScriptAsset" },
+                { "$ref": "#/components/schemas/JobAssetNested" }
+              ]
             },
             "description": "Assets to inject into the child job"
           },
@@ -408,7 +428,7 @@
               },
               "engine": {
                 "type": "string",
-                "enum": ["ae2025", "ae2026"],
+                "enum": ["ae2025", "ae2026", "ae2027"],
                 "default": "ae2026",
                 "description": "After Effects render engine version for the child job"
               },
@@ -459,7 +479,7 @@
           },
           "upload": {
             "type": "object",
-            "description": "Custom upload configuration (same as regular job creation)",
+            "description": "Custom upload configuration. Stored credentials require the approved pair of secret names for this team, endpoint, region and bucket.",
             "properties": {
               "prefix": { "type": "string" },
               "outputUrl": { "type": "string" },
@@ -632,7 +652,7 @@
               "type": "string"
             },
             "default": [],
-            "description": "List of font file names to include in the render environment"
+            "description": "Exact uploaded file names. Stored templates can match internal PostScript or family and style names automatically. With template.src, list the required team fonts here or bundle them with the template."
           },
           "assets": {
             "type": "array",
@@ -693,8 +713,8 @@
               },
               "engine": {
                 "type": "string",
-                "enum": ["ae2025", "ae2026", "lottie"],
-                "description": "Choose an After Effects version (ae2026 by default) or lottie to render a Lottie template (.json, .zip or .lottie). A Lottie template.src requires lottie and team access to Lottie rendering. Lottie accepts data, text, image and script assets with video or image settings. Scripts also require team scripting permission."
+                "enum": ["ae2025", "ae2026", "ae2027", "lottie"],
+                "description": "Choose an After Effects version (ae2026 by default, ae2027 only on Workers advertising that installation) or lottie to render a Lottie template (.json, .zip or .lottie). A Lottie template.src requires lottie and team access to Lottie rendering. Lottie accepts data, text, image, video, audio and script assets. Audio requires video output. Scripts also require team scripting permission."
               },
               "multiFrame": {
                 "type": "boolean",
@@ -728,7 +748,7 @@
               },
               "params": {
                 "type": "object",
-                "description": "Provider-specific upload parameters and credentials",
+                "description": "Stored references must fill both credential fields and match the approved names, team, endpoint, region and bucket.",
                 "properties": {
                   "endpoint": {
                     "type": "string",
@@ -1125,7 +1145,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Secret name/key used for reference in jobs"
+            "description": "Secret name for use only in approved integration credential fields"
           },
           "createdAt": {
             "type": "string",
@@ -3086,7 +3106,7 @@
           "mcp": {
             "enabled": true,
             "name": "upload-font",
-            "description": "Upload a new font file (TTF only) to make it available for rendering jobs."
+            "description": "Upload a new font file (single-face TTF or OTF) to make it available for rendering jobs."
           }
         },
         "requestBody": {
@@ -3103,7 +3123,7 @@
                   "font": {
                     "type": "string",
                     "format": "binary",
-                    "description": "Font file to upload (supports TTF only)"
+                    "description": "Font file to upload (single-face TTF or OTF)"
                   }
                 }
               }
@@ -3122,7 +3142,7 @@
             }
           },
           "400": {
-            "description": "Invalid request - missing font file, a file that is not a readable TTF font, a file over the 40MiB size limit, invalid fields, or a font with this name already exists in the team",
+            "description": "Invalid request - missing font file, a file that is not a readable TTF or OTF font with a matching extension, a file over the 40MiB size limit, invalid fields, or a font with this name already exists in the team",
             "content": {
               "application/json": {
                 "schema": {
@@ -3335,12 +3355,12 @@
     "/fonts/uploads": {
       "post": {
         "summary": "Get a signed link to upload a font",
-        "description": "First of two calls that upload a font without sending its bytes to the API: returns a signed link to PUT the TTF file to, with the exact request to make, and an upload id. Then call `POST /fonts/uploads/{uploadId}/complete`. The link holds its own short-lived signature; send no API token to it. Uploading the file directly with multipart `POST /fonts` remains available.",
+        "description": "First of two calls that upload a font without sending its bytes to the API: returns a signed link to PUT the TTF or OTF file to, with the exact request to make, and an upload id. Then call `POST /fonts/uploads/{uploadId}/complete`. The link holds its own short-lived signature; send no API token to it. Uploading the file directly with multipart `POST /fonts` remains available.",
         "x-mint": {
           "mcp": {
             "enabled": true,
             "name": "create-font-upload-link",
-            "description": "Get a signed link to upload a TTF font file to, then complete the upload to create the font."
+            "description": "Get a signed link to upload a TTF or OTF font file to, then complete the upload to create the font."
           }
         },
         "requestBody": {
@@ -3353,7 +3373,7 @@
                   "fileName": {
                     "type": "string",
                     "maxLength": 255,
-                    "description": "The font's file name, ending in .ttf, without slashes, quotes or control characters. The font keeps it; jobs refer to it."
+                    "description": "The font's file name, ending in .ttf or .otf, without slashes, quotes or control characters. The font keeps it; jobs refer to it."
                   }
                 },
                 "required": [
